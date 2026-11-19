@@ -21,7 +21,10 @@ def main():
     )
     try:
         with build_opener(ProxyHandler({})).open(request, timeout=15) as response:
-            token = json.load(response)["access_token"]
+            result = json.load(response)
+            if result.get("role") != "MEMBER" or not result.get("userId"):
+                raise SystemExit("请使用网关专用 MEMBER 账号。现有令牌文件保持原样。")
+            token = result["access_token"]
         if not isinstance(token, str) or not token.strip():
             raise ValueError("Invalid token")
     except (OSError, ValueError, KeyError, TypeError):
@@ -30,7 +33,7 @@ def main():
         file.write(token + "\n")
         temporary = file.name
     os.replace(temporary, TARGET)
-    print("Aura Grid 管家登录成功。")
+    print(f"Aura Grid 音箱账号登录成功。OH2P_SPEAKER_USER_ID={result['userId']}")
 
 
 if __name__ == "__main__":

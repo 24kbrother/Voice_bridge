@@ -1,6 +1,10 @@
 """在宗主后端开 4399 端口接小米音箱（G19i）。第 1 步：连上后放提示音、报麦克风音量；第 2 步：认唤醒词，回"在"；
 第 3 步：唤醒后当成一块板子和后端对话（device.py）。"""
 import asyncio
+from contextlib import asynccontextmanager
+import ipaddress
+import os
+import secrets
 import math
 import struct
 import time
@@ -8,6 +12,7 @@ from http import HTTPStatus
 from pathlib import Path
 
 import websockets
+from aiohttp import web
 
 from config.logger import setup_logging
 from core.gateway import status
@@ -99,6 +104,10 @@ class LevelMeter:
             self.report(int(math.sqrt(sum(v * v for v in values) / count)))
 
 
+class WakeWordConflict(ValueError):
+    pass
+
+
 class XiaoaiServer:
     def __init__(self, config, ws_server=None):
         self.config = config
@@ -109,40 +118,134 @@ class XiaoaiServer:
         self.wake_words = []  # 实际在认的唤醒词（含呼名），设备页上显示
         self.skipped = []     # 模型认不了、跳过的词
         self.listeners: set = set()
+        self.settings_lock = asyncio.Lock()
         self.ready = asyncio.Event()  # 端口开好了（测试用）
         self.wanted = asyncio.Event()  # 网关页面打开了音箱接入（turn_on），不用重启后端
         speaker_control.server = self  # 网关页面上改唤醒词、呼名时要它重载
 
-    def _load_spotter(self, xiaoai):
-        words = wake_words(self.config)
-        # 呼名也是唤醒词：直接喊"硬件"就唤醒并交给那个 AI，不用先喊"你好宗主"再说"嗨 硬件"（2026-11-02 你定）
+    def _build_spotter(self, xiaoai, words):
+        call_words = {}
         if self.ws_server and xiaoai.get("call_names_wake", True):
             from core import gateway
 
-            self.call_words = {w.strip().lower(): name for w, name in gateway.call_words(self.config).items()}
-            words += [w for w in self.call_words if w not in words]
-        try:
-            self.spotter = wake.Spotter(xiaoai.get("kws_model_dir") or wake.DEFAULT_MODEL_DIR, words,
-                                        score=float(xiaoai.get("kws_score", 2.0)),
-                                        threshold=float(xiaoai.get("kws_threshold", wake.DEFAULT_THRESHOLD)))
-            self.skipped = list(self.spotter.skipped)
-            self.wake_words = [w for w in words if w.strip().lower() not in self.spotter.skipped]
-            logger.bind(tag=TAG).info(f"音箱唤醒词：{'、'.join(self.wake_words)}")
-            if self.spotter.skipped:
-                logger.bind(tag=TAG).warning(f"这些词唤醒词模型认不了，跳过：{'、'.join(self.spotter.skipped)}")
-        except Exception as e:
-            logger.bind(tag=TAG).error(f"音箱唤醒词识别没有启动：{type(e).__name__} {e}")
+            call_words = {w.strip().lower(): name for w, name in gateway.call_words(self.config).items()}
+        combined = words + [word for word in call_words if word not in words]
+        spotter = wake.Spotter(xiaoai.get("kws_model_dir") or wake.DEFAULT_MODEL_DIR, combined,
+                               score=float(xiaoai.get("kws_score", 2.0)),
+                               threshold=float(xiaoai.get("kws_threshold", wake.DEFAULT_THRESHOLD)))
+        skipped = list(spotter.skipped)
+        actual = [word for word in combined if word.strip().lower() not in skipped]
+        return spotter, call_words, actual, skipped
+
+    def _install_spotter(self, candidate, streams, primary_word):
+        self.spotter, self.call_words, self.wake_words, self.skipped = candidate
+        for listener in self.listeners:
+            listener.use(self.spotter, streams[listener])
+        for device_id, (_, device) in speaker_control.speakers.items():
+            device.wake_word = primary_word
+            if device.handler:
+                device.handler.device_wake_word = primary_word
+            status.speaker_linked(device_id, True, "、".join(self.wake_words))
+
+    def wake_word_state(self):
+        from core.gateway import settings as saved
+
+        return {"words": wake_words(self.config), "version": saved.get("speaker_wake_words_version", 0)}
+
+    async def _prepare_spotter(self, words):
+        candidate = await asyncio.to_thread(self._build_spotter, settings(self.config), words)
+        # Prepare streams before writing settings. Existing recognizers stay live during construction.
+        streams = {listener: candidate[0].create_stream() for listener in self.listeners}
+        return candidate, streams
 
     async def reload(self):
-        """网关页面上改了唤醒词或呼名：重建唤醒词识别，连着的音箱马上换上（不用重启后端）"""
-        await asyncio.to_thread(self._load_spotter, settings(self.config))
-        for listener in list(self.listeners):
-            listener.use(self.spotter)
-        shown = "、".join(self.wake_words)
-        for device_id, (_, device) in speaker_control.speakers.items():
-            device.wake_word = wake_words(self.config)[0]
-            status.speaker_linked(device_id, True, shown)
-        return self.wake_words, self.skipped
+        async with self.settings_lock:
+            words = wake_words(self.config)
+            candidate, streams = await self._prepare_spotter(words)
+            self._install_spotter(candidate, streams, words[0])
+            return self.wake_words, self.skipped
+
+    async def replace_wake_words(self, value, expected_version):
+        from core.gateway import settings as saved
+
+        if isinstance(value, str) or (isinstance(value, list) and all(isinstance(word, str) for word in value)):
+            words = saved.words(value)
+        else:
+            raise saved.SettingError("唤醒词须为字符串列表")
+        async with self.settings_lock:
+            previous = self.wake_word_state()
+            if type(expected_version) is not int or expected_version != previous["version"]:
+                raise WakeWordConflict("词表已变化，请刷新后重试")
+            candidate, streams = await self._prepare_spotter(words)
+            skipped = {word.strip().lower() for word in candidate[3]}
+            if any(word.lower() in skipped for word in words):
+                raise saved.SettingError("识别模型无法转换全部候选唤醒词")
+            former = self.spotter, self.call_words, self.wake_words, self.skipped
+            former_streams = {listener: self.spotter.create_stream() for listener in self.listeners}
+            version = expected_version + 1
+            prior_settings = saved.update({"speaker_wake_words": words, "speaker_wake_words_version": version})
+            try:
+                self._install_spotter(candidate, streams, words[0])
+            except Exception:
+                saved.update(prior_settings)
+                self._install_spotter(former, former_streams, previous["words"][0])
+                raise
+            return {"words": words, "version": version}
+
+    @asynccontextmanager
+    async def _settings_http(self):
+        host = os.environ.get("OH2P_SETTINGS_HOST")
+        secret = os.environ.get("OH2P_SETTINGS_SECRET")
+        if not host and not secret:
+            yield
+            return
+        try:
+            networks = [ipaddress.ip_network(cidr) for cidr in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+            if not host or not secret or len(secret) < 32 or not any(ipaddress.ip_address(host) in net for net in networks):
+                raise ValueError()
+            port = int(os.environ.get("OH2P_SETTINGS_PORT", "4400"))
+            if not 1 <= port <= 65535:
+                raise ValueError()
+        except ValueError:
+            logger.bind(tag=TAG).error("唤醒词设置接口需要私有 IPv4、有效端口和至少 32 字符的共享密钥")
+            yield
+            return
+
+        async def handler(request):
+            from core.gateway import settings as saved
+
+            supplied = request.headers.get("Authorization", "")
+            if not secrets.compare_digest(supplied.encode(), f"Bearer {secret}".encode()):
+                raise web.HTTPUnauthorized()
+            if request.method == "GET":
+                return web.json_response(self.wake_word_state())
+            try:
+                data = await request.json()
+                if not isinstance(data, dict) or not isinstance(data.get("words"), list):
+                    raise saved.SettingError("唤醒词须为字符串列表")
+                result = await self.replace_wake_words(data["words"], data.get("expectedVersion"))
+                return web.json_response(result)
+            except WakeWordConflict as error:
+                return web.json_response({"error": str(error)}, status=409)
+            except (ValueError, saved.SettingError) as error:
+                return web.json_response({"error": str(error)}, status=400)
+            except Exception:
+                logger.bind(tag=TAG).exception("更新唤醒词失败")
+                return web.json_response({"error": "更新唤醒词失败"}, status=503)
+
+        app = web.Application(client_max_size=4096)
+        app.router.add_get("/wake-words", handler)
+        app.router.add_put("/wake-words", handler)
+        runner = web.AppRunner(app, access_log=None)
+        await runner.setup()
+        try:
+            try:
+                await web.TCPSite(runner, host, port).start()
+            except OSError:
+                logger.bind(tag=TAG).exception("无法监听唤醒词设置接口")
+            yield
+        finally:
+            await runner.cleanup()
 
     def _check_auth(self, connection, request):
         token = read_token(settings(self.config))
@@ -166,9 +269,12 @@ class XiaoaiServer:
             await self.wanted.wait()
         xiaoai = settings(self.config)
         port = int(xiaoai.get("port") or DEFAULT_PORT)
-        await asyncio.to_thread(self._load_spotter, xiaoai)
         try:
-            async with websockets.serve(self._handle, "0.0.0.0", port, process_request=self._check_auth,
+            await self.reload()
+        except Exception:
+            logger.bind(tag=TAG).exception("音箱唤醒词识别没有启动")
+        try:
+            async with self._settings_http(), websockets.serve(self._handle, "0.0.0.0", port, process_request=self._check_auth,
                                         ping_interval=None, max_size=None):
                 logger.bind(tag=TAG).info(f"小米音箱接入：ws://0.0.0.0:{port}")
                 self.ready.set()
@@ -295,6 +401,7 @@ class XiaoaiServer:
 
     async def _reply(self, link, listener, note=lambda text: None, device=None):
         """回一声"在"（合成不出来就用提示音代替）；接了对话的话，"在"放完开始听"""
+        generation = await device.wake_conversation() if device else None
         try:
             pcm = await prompts.phrase(self.config, WAKE_REPLY)
         except Exception as e:
@@ -303,12 +410,13 @@ class XiaoaiServer:
         length = len(pcm) / (2 * PLAY_CONFIG["sample_rate"])
         # 放的时候认出来的不算
         seconds = length + REPLY_ECHO_SECONDS
+        if device and generation != device.generation:
+            return
         listener.mute(seconds)
         if device:
-            await device.interrupt()
             device.player.add(pcm)
             note(f"发出「{WAKE_REPLY}」：{length:.3f} 秒，忽略唤醒 {seconds:.3f} 秒")
-            await device.start_listening()
+            await device.start_listening(generation=generation)
             return
         try:
             await link.play(pcm)

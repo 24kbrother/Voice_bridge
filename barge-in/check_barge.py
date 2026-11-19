@@ -62,6 +62,9 @@ def check_detector():
 async def check_interrupt():
     device = SpeakerDevice.__new__(SpeakerDevice)
     device.state = 'speaking'
+    device.generation = 1
+    device.closing = False
+    device.playback_transition = asyncio.Lock()
     device.output_blocked = False
     device.tts_done = False
     device.note = lambda text: None
@@ -77,7 +80,7 @@ async def check_interrupt():
     device.player = SimpleNamespace(busy=lambda: True, clear=lambda: events.append('clear'), play_end=5)
 
     async def send(message):
-        await device._from_server(message)
+        await device._from_server(message, device.generation)
 
     device.handler = SimpleNamespace(
         session_id='test', logger=SimpleNamespace(bind=lambda **kwargs: SimpleNamespace(info=lambda *a: None, warning=lambda *a: None)),
@@ -87,10 +90,62 @@ async def check_interrupt():
     assert device.output_blocked and device.player.play_end == 0
     assert events == ['abort', 'clear', 'stop'], events
     device.decoder = SimpleNamespace(decode=lambda *args: (_ for _ in ()).throw(AssertionError('stale audio decoded')))
-    await device._from_server(b'old audio')
-    await device._from_server('{"type":"tts","state":"start"}')
+    await device._from_server(b'old audio', device.generation)
+    await device._from_server('{"type":"tts","state":"start"}', device.generation)
     assert device.state == 'interrupting'
     print('Abort finishes before listening, stale output is suppressed: PASS')
+
+
+async def check_conversation():
+    stopped = asyncio.Event()
+    release = asyncio.Event()
+    events = []
+
+    async def stop_play():
+        events.append("stop")
+        stopped.set()
+        await release.wait()
+
+    device = SpeakerDevice(
+        SimpleNamespace(stop_play=stop_play), SimpleNamespace(config={}), "test", "localhost", "尼克斯",
+    )
+    device.player.close()
+    device.player = SimpleNamespace(
+        busy=lambda: bool(events and events[-1] == "tone"), clear=lambda: None, play_end=0,
+        add=lambda pcm: events.append("tone"), close=lambda: None,
+    )
+    try:
+        device.state = "listening"
+        device.generation = 1
+        assert not await device._local_intent("不要退下", 1)
+        assert not await device._local_intent("不用关灯，开窗帘", 1)
+        device.first_utterance = True
+        ending = asyncio.create_task(device._local_intent("没什么。", 1))
+        await stopped.wait()
+        assert device.closing and device.state == "closing"
+        assert not await device.start_listening(expect_playback=False, generation=1)
+        await device._from_server('{"type":"tts","state":"start"}', 1)
+        assert device.state == "closing"
+        release.set()
+        assert await ending
+        assert device.state == "idle" and events == ["stop", "tone"]
+
+        await device.wake_conversation()
+        old = device.generation
+        stopped.clear()
+        release.clear()
+        ending = asyncio.create_task(device.end_conversation(old))
+        await stopped.wait()
+        waking = asyncio.create_task(device.wake_conversation())
+        await asyncio.sleep(0)
+        release.set()
+        await ending
+        assert await waking == device.generation
+        assert device.conversation_id and not device.closing
+        assert events.count("tone") == 1
+        print("End intent, stale TTS and concurrent wake/close: PASS")
+    finally:
+        await device.close()
 
 
 def check_real_capture(path):
@@ -130,5 +185,6 @@ if __name__ == '__main__':
     check_capture_packets()
     check_detector()
     asyncio.run(check_interrupt())
+    asyncio.run(check_conversation())
     if len(sys.argv) > 1:
         check_real_capture(sys.argv[1])

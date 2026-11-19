@@ -14,6 +14,9 @@ ConnectionHandler 只用到 websocket 的几样东西（请求头和路径、对
 """
 import asyncio
 import json
+import math
+import re
+import struct
 import time
 import uuid
 from types import SimpleNamespace
@@ -78,6 +81,8 @@ class VirtualSocket:
         if not self.closed:
             self.closed = True
             self.state.name = "CLOSED"
+            while not self._inbox.empty():
+                self._inbox.get_nowait()
             self._inbox.put_nowait(None)
             self._on_close()
 
@@ -94,8 +99,9 @@ class Player:
     """
 
     def __init__(self, link, rate=PLAY_CONFIG["sample_rate"], clock=time.monotonic, sleep=asyncio.sleep,
-                 note=lambda text: None):
+                 note=lambda text: None, playback_transition=None):
         self.link = link
+        self.playback_transition = playback_transition or asyncio.Lock()
         self.bytes_per_second = rate * 2
         self.clock = clock
         self.sleep = sleep
@@ -142,19 +148,22 @@ class Player:
             if ahead > SEND_AHEAD:
                 await self.sleep(ahead - SEND_AHEAD)
                 continue
-            chunk = bytes(self.buffer[:piece])
-            del self.buffer[:piece]
-            gap = now - self.play_end
-            if self.play_end and GAP_NOTE[0] < gap < GAP_NOTE[1]:
-                self.note(f"音箱空了 {gap:.2f} 秒（上一段放完，下一段还没到）")
-            while self.marks and self.marks[0][0] <= self.sent:
-                self.note(f"开始放：{self.marks.pop(0)[1]}（约 {max(0.0, self.play_end - now):.2f} 秒后出声）")
-            self.sent += len(chunk)
-            self.play_end = max(now, self.play_end) + len(chunk) / self.bytes_per_second
-            try:
-                await self.link.play(chunk)
-            except Exception as e:
-                logger.bind(tag=TAG).warning(f"发给音箱的声音没发出去：{type(e).__name__} {e}")
+            async with self.playback_transition:
+                if not self.buffer:
+                    continue
+                chunk = bytes(self.buffer[:piece])
+                del self.buffer[:piece]
+                gap = now - self.play_end
+                if self.play_end and GAP_NOTE[0] < gap < GAP_NOTE[1]:
+                    self.note(f"音箱空了 {gap:.2f} 秒（上一段放完，下一段还没到）")
+                while self.marks and self.marks[0][0] <= self.sent:
+                    self.note(f"开始放：{self.marks.pop(0)[1]}（约 {max(0.0, self.play_end - now):.2f} 秒后出声）")
+                self.sent += len(chunk)
+                self.play_end = max(now, self.play_end) + len(chunk) / self.bytes_per_second
+                try:
+                    await self.link.play(chunk)
+                except Exception as e:
+                    logger.bind(tag=TAG).warning(f"发给音箱的声音没发出去：{type(e).__name__} {e}")
 
     def close(self):
         self.task.cancel()
@@ -171,12 +180,19 @@ class SpeakerDevice:
         self.note = note
         self.clock = clock
         self.state = "idle"
+        self.generation = 0
+        self.conversation_id = None
+        self.closing = False
+        self.first_utterance = True
+        self.remove_voice_binding = None
+        self.playback_transition = asyncio.Lock()
+        self.end_task = None
         self.listen_since = 0.0
         self.think_since = 0.0
         self.handler = None
         self.socket = None
         self.hello = None
-        self.player = Player(link, clock=clock, note=note)
+        self.player = Player(link, clock=clock, note=note, playback_transition=self.playback_transition)
         self.encoder = opuslib_next.Encoder(MIC_RATE, 1, opuslib_next.APPLICATION_VOIP)
         self.decoder = None
         self.mic = bytearray()
@@ -210,76 +226,191 @@ class SpeakerDevice:
         from core.connection import ConnectionHandler
 
         server = self.ws_server
-        self.hello = asyncio.Event()
-        self.socket = VirtualSocket({"device-id": self.device_id, "client-id": self.client_id},
-                                    self.address, self._from_server, self._closed)
+        generation = self.generation
+        hello = self.hello = asyncio.Event()
+        socket = VirtualSocket({"device-id": self.device_id, "client-id": self.client_id},
+                               self.address, lambda msg: self._from_server(msg, generation),
+                               lambda: self._closed(generation))
+        self.socket = socket
         self.handler = ConnectionHandler(server.config, server._vad, server._asr, server._llm,
                                          server._memory, server._intent, server)
         # 音箱是单独的一路：不用网关技能（本地音乐在这台 Mac 上放，和音箱无关），话只交给 AI。
         # 要在 hello 之前设：后端收到 hello 就按它预合成短句、预启动技能
         self.handler.gateway_skills = []
+        self.handler.speaker_local_intent = lambda text: self._local_intent(text, generation)
         asyncio.create_task(self.handler.handle_connection(self.socket))
         self.socket.put(json.dumps(HELLO))
         try:
-            await asyncio.wait_for(self.hello.wait(), 5)
+            await asyncio.wait_for(hello.wait(), 5)
         except asyncio.TimeoutError:
             logger.bind(tag=TAG).warning("音箱连后端：5 秒没收到 hello 回应")
+            await socket.close()
             return False
+        if generation != self.generation or self.closing:
+            return False
+        provider = self.handler.llm
+        if self.conversation_id and hasattr(provider, "bind_speaker"):
+            config = server.config.get("gateway", {}).get("xiaoai", {})
+            self.remove_voice_binding = provider.bind_speaker(
+                self.handler.session_id, self.conversation_id, config,
+                asyncio.get_running_loop(), lambda: self._queue_end(generation),
+            )
         self.decoder = opuslib_next.Decoder(self.handler.sample_rate, 1)
         # 板子在 detect 里报唤醒词，网关靠它去掉句首的唤醒词（我们不发 detect，免得后端再回一句问候）
         self.handler.device_wake_word = self.wake_word
         self.note("连上后端")
         return True
 
-    def _closed(self):
+    def _closed(self, generation):
+        if generation != self.generation:
+            return
+        self._detach()
         # 后端主动断开（空闲约 2 分钟），或者我们关掉；下次唤醒再连，和板子一样
         self.note("后端连接断开")
         self.state = "idle"
         self.mic.clear()
 
     async def close(self):
+        self.generation += 1
         self.watch.cancel()
+        if self.end_task:
+            self.end_task.cancel()
+            await asyncio.gather(self.end_task, return_exceptions=True)
         if self.barge_task:
             self.barge_task.cancel()
             await asyncio.gather(self.barge_task, return_exceptions=True)
         if self.barge_detector:
             self.barge_detector.close()
         self.player.close()
-        if self.handler and self.connected():
-            await self.handler.close(self.socket)
+        socket = self._detach()
+        if socket:
+            await socket.close()
+
+    def _detach(self):
+        if self.remove_voice_binding:
+            self.remove_voice_binding()
+            self.remove_voice_binding = None
+        socket, self.socket = self.socket, None
+        self.handler = self.decoder = None
+        self.output_blocked = True
+        self.mic.clear()
+        return socket
+
+    def _queue_end(self, generation):
+        if generation == self.generation and not self.closing:
+            self.output_blocked = True
+            self.end_task = asyncio.create_task(self.end_conversation(generation))
+
+    async def _local_intent(self, text, generation):
+        if generation != self.generation or self.closing:
+            return True
+        if not isinstance(text, str):
+            return False
+        if text.startswith("{"):
+            try:
+                text = json.loads(text).get("content", "")
+            except (ValueError, AttributeError):
+                return False
+        if not isinstance(text, str):
+            return False
+        text = text.strip().rstrip("。！？!?")
+        initial = self.first_utterance
+        self.first_utterance = False
+        if re.fullmatch(r"(?:请)?(?:退下(?:吧)?|结束对话(?:吧)?|不需要你了)", text) or (initial and text == "没什么"):
+            await self.end_conversation(generation)
+            return True
+        return False
+
+    async def end_conversation(self, generation):
+        if generation != self.generation or self.closing:
+            return
+        self.generation += 1
+        closing_generation = self.generation
+        self.closing = True
+        self.conversation_id = None
+        self.state = "closing"
+        self.interrupt_audio.clear()
+        self.player.clear()
+        self.player.play_end = 0.0
+        socket = self._detach()
+        try:
+            if socket:
+                await socket.close()
+            async with self.playback_transition:
+                if closing_generation != self.generation:
+                    return
+                await self.link.stop_play()
+            if closing_generation != self.generation:
+                return
+            rate = PLAY_CONFIG["sample_rate"]
+            frames = rate // 9
+            tone = struct.pack(f"<{frames}h", *(
+                int(5000 * math.sin(2 * math.pi * 880 * i / rate) * math.sin(math.pi * i / frames))
+                for i in range(frames)
+            ))
+            self.player.add(tone)
+            self.note("对话已结束")
+        except Exception:
+            logger.bind(tag=TAG).exception("音箱结束对话时停止播放失败")
+        finally:
+            if closing_generation == self.generation:
+                self.closing = False
+                self.state = "idle"
+                self.mic.clear()
+
+    async def wake_conversation(self):
+        was_closing = self.closing
+        self.generation += 1
+        generation = self.generation
+        self.conversation_id = str(uuid.uuid4())
+        self.first_utterance = True
+        self.closing = False
+        self.interrupt_audio.clear()
+        socket = self._detach()
+        if socket:
+            await socket.close()
+        await self.interrupt(generation, force_stop=was_closing)
+        return generation
 
     # 唤醒、听
 
-    async def interrupt(self):
+    async def interrupt(self, generation=None, force_stop=False):
         """唤醒时后端还在说（比如晚到的回答）：打断，和板子在说话时被唤醒一样。
 
         没发出去的不发了；已经发到音箱的也让它停掉（stop_play 结束 aplay，下次放再起）：
         2026-11-02 录音，只清这边的话被打断的回答在音箱上还接着放了约 2 秒。
         """
-        speaking = self.state == "speaking"
-        playing = self.player.busy()
-        if speaking:
-            self.state = "interrupting"
-        if speaking and self.connected():
-            from core.handle.abortHandle import handleAbortMessage
+        generation = self.generation if generation is None else generation
+        async with self.playback_transition:
+            if generation != self.generation:
+                return
+            speaking = self.state == "speaking"
+            playing = self.player.busy()
+            if speaking:
+                self.state = "interrupting"
+            if speaking and self.connected():
+                from core.handle.abortHandle import handleAbortMessage
 
-            self.output_blocked = True
-            await handleAbortMessage(self.handler)
-            self.note("打断后端说话")
-        self.player.clear()
-        if speaking or playing:
-            self.player.play_end = 0.0
-            try:
-                await self.link.stop_play()
-                self.note("音箱停止播放")
-            except Exception as e:
-                logger.bind(tag=TAG).warning(f"让音箱停止播放失败：{type(e).__name__} {e}")
+                self.output_blocked = True
+                await handleAbortMessage(self.handler)
+                self.note("打断后端说话")
+            self.player.clear()
+            if speaking or playing or force_stop:
+                self.player.play_end = 0.0
+                try:
+                    await self.link.stop_play()
+                    self.note("音箱停止播放")
+                except Exception as e:
+                    logger.bind(tag=TAG).warning(f"让音箱停止播放失败：{type(e).__name__} {e}")
 
-    async def start_listening(self, expect_playback=True):
+    async def start_listening(self, expect_playback=True, generation=None):
         """唤醒以后：连后端、发 listen start。expect_playback：刚让音箱回了"在"，
         要等录音里出现它、放完、回声过去（ECHO_TAIL）才开始发麦克风"""
-        if not await self.connect():
-            return
+        generation = self.generation if generation is None else generation
+        if self.closing or generation != self.generation or not await self.connect():
+            return False
+        if self.closing or generation != self.generation:
+            return False
         if self.call_agent:
             from core import gateway
 
@@ -294,6 +425,10 @@ class SpeakerDevice:
         self.waiting_playback = expect_playback
         self.mic_open = False
         self.note("开始听")
+        return True
+
+    def follow_up(self):
+        return self.ws_server.config.get("gateway", {}).get("xiaoai", {}).get("follow_up", False)
 
     def process_recording(self, raw, pcm):
         """Cancel playback echo before KWS, barge-in detection and ASR."""
@@ -302,17 +437,18 @@ class SpeakerDevice:
         cleaned, detected = self.barge_detector.feed(raw, self.state == "speaking")
         if self.barge_task is not None and not self.barge_task.done():
             self.interrupt_audio.extend(cleaned)
-        elif detected and self.state == "speaking" and self.connected():
+        elif detected and self.state == "speaking" and self.connected() and self.follow_up():
             self.interrupt_audio = bytearray(self.barge_detector.leading_audio())
-            self.barge_task = asyncio.create_task(self._barge_in())
+            self.barge_task = asyncio.create_task(self._barge_in(self.generation))
         return cleaned
 
-    async def _barge_in(self):
+    async def _barge_in(self, generation):
         try:
             logger.bind(tag=TAG).info(
                 f"音箱检测到用户插话，停止播报并接收新指令（{self.barge_detector.last_detection}）")
-            await self.interrupt()
-            await self.start_listening(expect_playback=False)
+            await self.interrupt(generation)
+            if not await self.start_listening(expect_playback=False, generation=generation):
+                return
             # Echo cancellation keeps running, so do not discard the leading
             # speech while waiting for the loudspeaker's acoustic tail.
             self.waiting_playback = False
@@ -322,9 +458,11 @@ class SpeakerDevice:
             self._send_frames()
         except Exception:
             logger.bind(tag=TAG).exception("音箱自然插话失败")
-            self.state = "idle"
+            if generation == self.generation:
+                self.state = "idle"
         finally:
-            self.interrupt_audio.clear()
+            if generation == self.generation:
+                self.interrupt_audio.clear()
 
     def on_mic(self, pcm, playing=False):
         """pcm：麦克风（单声道）；playing：这段录音里音箱在出声（protocol.playback_active）"""
@@ -332,7 +470,7 @@ class SpeakerDevice:
         if playing:
             self.last_playback = self.heard
             self.waiting_playback = False
-        if self.state != "listening" or not self.connected():
+        if self.closing or self.state != "listening" or not self.connected():
             return
         if self.mic_open:
             self.mic += pcm
@@ -356,7 +494,9 @@ class SpeakerDevice:
 
     # 后端发来的
 
-    async def _from_server(self, message):
+    async def _from_server(self, message, generation):
+        if generation != self.generation or self.closing:
+            return
         if isinstance(message, (bytes, bytearray)):
             if self.decoder is None or self.output_blocked:
                 return
@@ -401,12 +541,10 @@ class SpeakerDevice:
                     # 只叫了名字（"我在。"）：接着听问题，不待机
                     self.handler.gateway_listen_again = False
                     self.note("只叫了名字，接着听")
-                    asyncio.create_task(self.start_listening(expect_playback=False))
-                elif self.connected() and self.ws_server.config.get("gateway", {}).get(
-                    "xiaoai", {}
-                ).get("follow_up", False):
+                    await self.start_listening(expect_playback=False, generation=self.generation)
+                elif self.connected() and self.follow_up():
                     logger.bind(tag=TAG).info("音箱播报结束，继续听下一句")
-                    await self.start_listening(expect_playback=False)
+                    await self.start_listening(expect_playback=False, generation=self.generation)
                 else:
                     self.note("说完，待机")
             elif self.state == "listening" and now - self.listen_since > LISTEN_TIMEOUT:
