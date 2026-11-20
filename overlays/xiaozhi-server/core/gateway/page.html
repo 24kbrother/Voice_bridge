@@ -131,7 +131,7 @@ section[hidden] { display: none; }
 #toast { position: fixed; right: 20px; bottom: 20px; max-width: min(420px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 10px;
   background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(0,0,0,.15); font-size: 13px; }
 #toast.bad { border-color: var(--bad); color: var(--bad); }
-#toast[hidden] { display: none; }
+#toast[hidden], #ag-pairing [hidden], #admin-password [hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -169,6 +169,30 @@ section[hidden] { display: none; }
       <h1>设备</h1>
       <p class="lead">板子醒着时自己报上来的信息，以及能在这里改的设置。连上后几秒内读一次，之后每分钟读一次；板子待机时连接是断的，显示上次读到的值，设置要唤醒后再改。</p>
       <div class="card" id="login" hidden></div>
+      <div class="card device" id="admin-password">
+        <h3>管理口令</h3>
+        <p class="sub" id="admin-password-state"></p>
+        <form id="admin-password-form" class="form" hidden>
+          <label id="admin-current-row" hidden>当前口令<input id="admin-current" type="password" autocomplete="current-password"></label>
+          <label id="admin-setup-row" hidden>一次性设置码<input id="admin-setup" type="password" maxlength="32" autocomplete="off"></label>
+          <label>新口令<input id="admin-new" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+          <label>确认新口令<input id="admin-confirm" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+          <div><button class="btn" id="admin-save" type="submit">保存口令</button></div>
+        </form>
+      </div>
+      <div class="card device" id="ag-pairing">
+        <h3>Aura Grid Pro 接入</h3>
+        <p class="sub" id="ag-state" aria-live="polite"></p>
+        <form id="ag-form" class="form" autocomplete="off" hidden>
+          <label>AG Pro 地址<input id="ag-origin" type="url" placeholder="https://ag.example.com" required></label>
+          <label>一次性配对码<input id="ag-code" type="password" maxlength="32" required></label>
+          <div><button class="btn" type="submit">配对音箱</button></div>
+        </form>
+        <div id="ag-controls" class="btns" hidden>
+          <button class="btn" id="ag-verify" type="button">检查连接</button>
+          <button class="btn danger" id="ag-unlink" type="button">解除绑定</button>
+        </div>
+      </div>
       <div class="devices">
         <div class="card" id="music"></div>
         <div class="devices" id="devices"></div>
@@ -262,7 +286,7 @@ const mb = n => n == null ? "—" : (n / 1048576).toFixed(n % 1048576 ? 1 : 0) +
 const built = s => s ? s.replace(/T(?=\d)/, " ").replace(/Z$/, "") : s;
 let token = "", busyUntil = 0;
 try { token = localStorage.getItem("gw-token") || ""; } catch (e) {}
-const canControl = () => data && (!data.password || token);
+const canControl = () => data && !data.password_setup_required && !(data.password_managed && location.protocol !== "https:") && (!data.password || token);
 function toast(text, bad) {
   const el = document.getElementById("toast");
   el.textContent = text; el.className = bad ? "bad" : ""; el.hidden = false;
@@ -324,9 +348,113 @@ async function act(action, device, value, ask, slider) {
   try { toast((await post("/gateway/api/control", { action, device, value })).message); busyUntil = 0; refresh(); }
   catch (e) { if (s) { s.play = before; renderDevices(); } toast(e.message, true); }
 }
+let agPairing = null, agBusy = false, agLoadingDetails = false;
+const agStates = {
+  unpaired: "尚未配对。请先在 AG Pro 生成音箱专用成员的配对码。",
+  unchecked: "已保存授权，等待网关验证。",
+  connected: "已绑定。下次唤醒时使用专用成员。",
+  unavailable: "暂时无法连接 AG Pro。",
+  revoked: "授权已失效。解除绑定后可重新配对。",
+};
+function renderAgPairing() {
+  const secure = location.protocol === "https:";
+  const allowed = secure && Boolean(data?.password && token);
+  const state = data?.ag_pairing || "unpaired";
+  const needsDetails = allowed && !agPairing && state !== "unpaired";
+  const name = allowed && agPairing?.memberName ? ` 当前成员：${agPairing.memberName}` : "";
+  document.getElementById("ag-state").textContent = !secure ? "请通过 HTTPS 打开管理页后配对。"
+    : !data?.password ? "请先在网关上启用管理口令。" : !token ? "请先输入管理口令。"
+    : (agStates[state] || agStates.unchecked) + name;
+  document.getElementById("ag-form").hidden = !(allowed && state === "unpaired");
+  document.getElementById("ag-controls").hidden = !(allowed && state !== "unpaired");
+  if (needsDetails && !agBusy && !agLoadingDetails) {
+    agLoadingDetails = true;
+    post("/gateway/api/ag-pairing", {action: "status"})
+      .then(result => { agPairing = result; renderAgPairing(); })
+      .catch(() => {})
+      .finally(() => { agLoadingDetails = false; });
+  }
+}
+async function agRequest(action, fields = {}) {
+  if (location.protocol !== "https:" || !data?.password || !token) {
+    toast("请通过 HTTPS 打开管理页并输入管理口令。", true);
+    return;
+  }
+  if (agBusy) return;
+  agBusy = true;
+  const buttons = document.querySelectorAll("#ag-pairing button");
+  buttons.forEach(button => button.disabled = true);
+  try {
+    agPairing = await post("/gateway/api/ag-pairing", {action, ...fields});
+    data.ag_pairing = agPairing.state;
+    toast(action === "pair" ? "AG Pro 配对成功。请重新唤醒音箱。"
+      : action === "verify" ? "AG Pro 授权有效。" : "已解除 AG Pro 绑定。");
+  } catch (error) {
+    toast(error.message, true);
+    await refresh();
+  } finally {
+    agBusy = false;
+    buttons.forEach(button => button.disabled = false);
+    renderAgPairing();
+  }
+}
+document.getElementById("ag-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const code = document.getElementById("ag-code");
+  const value = code.value.trim();
+  code.value = "";
+  agRequest("pair", {origin: document.getElementById("ag-origin").value, code: value});
+});
+document.getElementById("ag-verify").addEventListener("click", () => agRequest("verify"));
+document.getElementById("ag-unlink").addEventListener("click", () => {
+  if (confirm("解除这台音箱的 AG Pro 授权？")) agRequest("unlink");
+});
+function renderAdminPassword() {
+  const form = document.getElementById("admin-password-form");
+  const secure = location.protocol === "https:";
+  const changing = Boolean(data?.password && token);
+  const setting = Boolean(data && !data.password && data.password_setup);
+  form.hidden = !(secure && (changing || setting));
+  document.getElementById("admin-current-row").hidden = !changing;
+  document.getElementById("admin-current").required = changing;
+  document.getElementById("admin-setup-row").hidden = !setting;
+  document.getElementById("admin-setup").required = setting;
+  document.getElementById("admin-password-state").textContent = !secure
+    ? "请通过 HTTPS 打开管理页后设置或修改口令。"
+    : changing ? "改口令后，其他浏览器需要重新登录。"
+    : data?.password ? "请先登录后修改口令。"
+    : setting ? "请输入从服务器取得的一次性设置码。"
+    : "首次设置请在服务器生成一次性设置码。";
+}
+document.getElementById("admin-password-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = document.getElementById("admin-save");
+  if (button.disabled || form.hidden) return;
+  const password = document.getElementById("admin-new").value;
+  if (password !== document.getElementById("admin-confirm").value) {
+    toast("两次输入的新口令不一致。", true);
+    return;
+  }
+  const current = document.getElementById("admin-current").value;
+  const setupCode = document.getElementById("admin-setup").value;
+  form.reset();
+  button.disabled = true;
+  try {
+    token = (await post("/gateway/api/admin-password", {password, current, setupCode})).token;
+    try { localStorage.setItem("gw-token", token); } catch (e) {}
+    data.password = true;
+    data.password_setup = false;
+    data.password_setup_required = false;
+    data.password_managed = true;
+    render();
+    toast("管理口令已更新。");
+  } catch (error) { toast(error.message, true); }
+  finally { button.disabled = false; }
+});
 function renderLogin() {
   const el = document.getElementById("login");
-  el.hidden = !(data && data.password && !token);
+  el.hidden = !(data && data.password && !token) || (data.password_managed && location.protocol !== "https:");
   if (el.hidden) return;
   if (el.querySelector("input")) return;  // keep what is being typed
   el.innerHTML = `<div class="login"><span>输入口令后可以在这页上改设置：</span>
@@ -414,7 +542,7 @@ function keepTyping(el, draw) {
 }
 function renderDevices() {
   const el = document.getElementById("devices");
-  if (!data.boards.length) { keepTyping(el, () => el.innerHTML = `<div class="card empty">后端启动以来还没有板子连上来。</div>` + speakerFlashCard() + speakerSetupCard()); return; }
+  if (!data.boards.length) { keepTyping(el, () => el.innerHTML = `<div class="card empty">后端启动以来还没有板子连上来。</div>` + speakerTalkCard() + speakerFlashCard() + speakerSetupCard()); return; }
   keepTyping(el, () => el.innerHTML = data.boards.map(b => {
     const i = b.info;
     const head = `<h3><span class="dot ${b.online ? "" : "off"}"></span>${esc(b.name)}</h3>
@@ -446,7 +574,7 @@ function renderDevices() {
       <p class="note">紫色是 AI 能调的工具；"仅后端"的不给 AI，只有后端能调（改唤醒词、重启、升级固件都用它们）。最低剩余内存是开机以来的最低值；固件不报 PSRAM。
         ${b.online ? "" : "板子待机中，"}读取于 ${clock(i.read_at)}（${ago(i.read_at)}前）。</p>
     </div>`;
-  }).join("") + speakerFlashCard() + speakerSetupCard() + callNamesCard() + releasesCard());
+  }).join("") + speakerTalkCard() + speakerFlashCard() + speakerSetupCard() + callNamesCard() + releasesCard());
 }
 // G18e: firmware the project owner publishes (signed), checked hourly, put in data/bin when it passes
 function releasesCard() {
@@ -569,6 +697,15 @@ document.addEventListener("click", e => {
   pw.value = pw2.value = "";  // used once: not kept in the page either
   act("speaker_flash_start", "", value, `开始给音箱刷 ${version} 的补丁固件${picked ? `，写 ${picked} 号` : ""}？做好镜像后会提示你拔电再插。`);
 });
+function speakerTalkCard() {
+  if (!data.speaker_setup?.enabled && !data.boards.some(board => board.bridge)) return "";
+  const on = data.settings?.speaker_follow_up === true;
+  return `<div class="card device"><h3>小米音箱 · 连续对话</h3>
+    <p class="sub">当前：${on ? "已开启" : "已关闭"}。开启后，播报结束会短暂继续收音，无需再次唤醒。关闭后，播报结束回到待机。</p>
+    ${canControl() ? `<button class="btn ${on ? "on" : ""}" data-act="set_speaker_follow_up"
+      data-val="${on ? "off" : "on"}">${on ? "关闭连续对话" : "开启连续对话"}</button>` : ""}
+  </div>`;
+}
 // G25 ①: connect a Xiaomi speaker from this page (core/gateway/xiaoai/setup.py): turn the speaker link on
 // (token, wake-word model in the background), then install the Client over SSH; the root password is used once
 const INSTALL_STEPS = ["连接音箱", "看音箱的型号和版本", "写入 Client 和开机脚本", "核对", "启动"];
@@ -758,7 +895,7 @@ function renderLog() {
     </tr>`).join("") : `<tr><td colspan="6" class="empty">还没有${filter === "all" ? "" : "这一类的"}话。</td></tr>`;
 }
 function render() {
-  renderNav(); renderStats(); renderBoards(); renderModules(); renderLog(); renderTasks(); renderFlow(); renderLogin();
+  renderNav(); renderStats(); renderBoards(); renderModules(); renderLog(); renderTasks(); renderFlow(); renderLogin(); renderAdminPassword(); renderAgPairing();
   // Only a slider stops the redraw (it would jump back while being dragged); typed text is kept (keepTyping)
   if (Date.now() > busyUntil && !document.querySelector("#devices input[type=range]:active, #music input[type=range]:active")) { renderDevices(); renderMusic(); }
 }

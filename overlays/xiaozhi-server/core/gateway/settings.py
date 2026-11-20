@@ -2,6 +2,7 @@
 
 2026-11-02 你定：唤醒词、呼名在网关页面上改，不让人去手改 .config.yaml。页面上改过的值比配置文件优先；
 没改过的照旧用配置文件（再没有就用代码里的默认值）。现在有：
+- "speaker_follow_up": bool                小米音箱播报后是否续听（gateway.xiaoai.follow_up）
 - "speaker_wake_words": [词, ...]          小米音箱的唤醒词（gateway.xiaoai.wake_words）
 - "call_names": {AI 模块名: [称呼, ...]}   每个 AI 的呼名（gateway.call_names）
 Written atomically, like agent_store.py.
@@ -51,6 +52,11 @@ def _write_all(data: dict) -> None:
 def get(key, default=None):
     with _lock:
         return _read_all().get(key, default)
+
+
+def speaker_follow_up(config):
+    configured = (config.get("gateway") or {}).get("xiaoai") or {}
+    return get("speaker_follow_up", configured.get("follow_up")) is True
 
 
 def put(key, value) -> None:

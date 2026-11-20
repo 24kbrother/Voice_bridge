@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.request import ProxyHandler, Request, build_opener
 
-TARGET = Path("/opt/oh2p-aura-gateway/state/private/aura-grid-token")
+TARGET = Path(os.environ.get("VOICE_BRIDGE_STATE", "/opt/voice-bridge/state")) / "private/aura-grid-token"
 
 
 def main():

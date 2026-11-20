@@ -1,3 +1,5 @@
 *
 !overlays/
 !overlays/**
+
+!deploy/voice_bridge.py

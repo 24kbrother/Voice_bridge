@@ -254,7 +254,7 @@ class SpeakerDevice:
             config = server.config.get("gateway", {}).get("xiaoai", {})
             self.remove_voice_binding = provider.bind_speaker(
                 self.handler.session_id, self.conversation_id, config,
-                asyncio.get_running_loop(), lambda: self._queue_end(generation),
+                asyncio.get_running_loop(), lambda: self._queue_end(generation), device_id=self.device_id,
             )
         self.decoder = opuslib_next.Decoder(self.handler.sample_rate, 1)
         # 板子在 detect 里报唤醒词，网关靠它去掉句首的唤醒词（我们不发 detect，免得后端再回一句问候）
@@ -446,7 +446,9 @@ class SpeakerDevice:
         return True
 
     def follow_up(self):
-        return self.ws_server.config.get("gateway", {}).get("xiaoai", {}).get("follow_up", False)
+        from core.gateway.settings import speaker_follow_up
+
+        return speaker_follow_up(self.ws_server.config)
 
     def process_recording(self, raw, pcm):
         """Cancel playback echo before KWS, barge-in detection and ASR."""

@@ -1,0 +1,26 @@
+services:
+  voice-bridge:
+    image: ${VOICE_BRIDGE_IMAGE:-voice-bridge:data-path-test-20261121}
+    container_name: voice-bridge
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      VOICE_GATEWAY_TLS_CERT: /run/tls/server.crt
+      VOICE_GATEWAY_TLS_KEY: /run/tls/server.key
+      VOICE_AG_CA_FILE: /run/tls/ag-ca.crt
+    volumes:
+      - ./state:/data/voice-bridge
+      - ${VOICE_TLS_DIR:?Set VOICE_TLS_DIR}/server.crt:/run/tls/server.crt:ro
+      - ${VOICE_TLS_DIR:?Set VOICE_TLS_DIR}/server.key:/run/tls/server.key:ro
+      - ${VOICE_TLS_DIR:?Set VOICE_TLS_DIR}/ca.crt:/run/tls/ag-ca.crt:ro
+    ports:
+      - "${VOICE_LAN_IP:?Set VOICE_LAN_IP}:4399:4399"
+      - "${VOICE_LAN_IP:?Set VOICE_LAN_IP}:18003:8003"
+      - "${VOICE_LAN_IP:?Set VOICE_LAN_IP}:19443:8443"
+    networks:
+      - pro
+
+networks:
+  pro:
+    external: true
+    name: ${VOICE_PRO_NETWORK:-aura-grid-pro_aura-pro-internal}

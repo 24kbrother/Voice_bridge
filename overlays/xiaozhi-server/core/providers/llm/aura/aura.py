@@ -7,6 +7,7 @@ from asyncio import AbstractEventLoop
 from collections.abc import Callable
 
 import httpx
+from core.gateway import voice_pairing
 from core.providers.llm.base import LLMProviderBase
 
 SUCCESS_EARCON = "米洛操作成功提示音"
@@ -20,6 +21,7 @@ class SpeakerBinding:
     loop: AbstractEventLoop
     on_end: Callable[[], None]
     turn_id: str = ""
+    pairing: dict | None = None
 
 
 class LLMProvider(LLMProviderBase):
@@ -29,12 +31,15 @@ class LLMProvider(LLMProviderBase):
         self._bindings = {}
         self._binding_lock = threading.Lock()
 
-    def bind_speaker(self, session_id, conversation_id, config, loop, on_end):
+    def bind_speaker(self, session_id, conversation_id, config, loop, on_end, *, device_id=None):
         gateway_id = config.get("gateway_id")
         speaker_id = config.get("speaker_id")
+        pairing = voice_pairing.binding(device_id)
+        if pairing:
+            gateway_id, speaker_id = pairing["voiceGatewayId"], pairing["voiceDeviceId"]
         if not gateway_id or not speaker_id:
             return None
-        binding = SpeakerBinding(conversation_id, gateway_id, speaker_id, loop, on_end)
+        binding = SpeakerBinding(conversation_id, gateway_id, speaker_id, loop, on_end, pairing=pairing)
         with self._binding_lock:
             self._bindings[session_id] = binding
 
@@ -52,18 +57,22 @@ class LLMProvider(LLMProviderBase):
         )
         if not message:
             return
-        try:
-            token = self.token_file.read_text().strip()
-            if not token:
-                raise OSError("Missing agent token")
-        except OSError:
-            yield "Aura Grid 管家还没有登录。"
-            return
         turn_id = str(uuid.uuid4())
         with self._binding_lock:
             binding = self._bindings.get(session_id)
             if binding:
                 binding.turn_id = turn_id
+        pairing = binding.pairing if binding else None
+        try:
+            token = voice_pairing.access(pairing) if pairing else self.token_file.read_text().strip()
+            if not token:
+                raise OSError("Missing agent token")
+        except voice_pairing.PairingError as error:
+            yield str(error)
+            return
+        except OSError:
+            yield "Aura Grid 管家还没有登录。"
+            return
         request = {"message": message, "sessionId": f"oh2p:{session_id}"}
         if binding:
             request["sessionId"] = f"oh2p:{binding.conversation_id}"
@@ -73,12 +82,12 @@ class LLMProvider(LLMProviderBase):
                 "requestId": str(uuid.uuid4()), "capabilities": ["end_conversation"],
             }
         try:
-            with httpx.Client(timeout=45, trust_env=False) as client:
-                response = client.post(
-                    self.endpoint,
-                    headers={"Authorization": f"Bearer {token}"},
-                    json=request,
-                )
+            endpoint = f"{pairing['origin']}/api/v1/agent/voice-chat" if pairing else self.endpoint
+            with httpx.Client(timeout=45, trust_env=False, verify=voice_pairing.tls_verification() if pairing else True) as client:
+                response = client.post(endpoint, headers={"Authorization": f"Bearer {token}"}, json=request)
+                if pairing and response.status_code == 401:
+                    token = voice_pairing.access(pairing, rejected=token)
+                    response = client.post(endpoint, headers={"Authorization": f"Bearer {token}"}, json=request)
                 if response.status_code == 401:
                     result = {"reply": "Aura Grid 登录已失效。"}
                 else:
@@ -86,7 +95,9 @@ class LLMProvider(LLMProviderBase):
                     result = response.json()
                 if not isinstance(result, dict):
                     raise ValueError("Invalid Aura response")
-        except (httpx.HTTPError, ValueError):
+        except voice_pairing.PairingError as error:
+            result = {"reply": str(error)}
+        except (httpx.HTTPError, OSError, ValueError):
             result = {"reply": "暂时无法连接 Aura Grid 管家。"}
         if binding:
             def is_current():
@@ -94,10 +105,10 @@ class LLMProvider(LLMProviderBase):
                     return self._bindings.get(session_id) is binding and binding.turn_id == turn_id
 
             def end_if_current():
-                if is_current():
+                if is_current() and (not pairing or pairing == voice_pairing.binding(pairing["sourceDeviceId"])):
                     binding.on_end()
 
-            if not is_current():
+            if not is_current() or (pairing and pairing != voice_pairing.binding(pairing["sourceDeviceId"])):
                 return
             actions = result.get("terminalActions")
             for action in actions if isinstance(actions, list) else []:

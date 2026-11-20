@@ -8,7 +8,7 @@ import asyncio
 import hashlib
 import hmac
 
-from core.gateway import board_info, board_tools, status
+from core.gateway import admin_password, board_info, board_tools, status
 
 # action -> (tool, argument name or None, how the board may answer)
 BOARD_ACTIONS = {
@@ -33,7 +33,7 @@ def _password(config):
 
 
 def password_required(config) -> bool:
-    return bool(_password(config))
+    return bool(admin_password.record().get("verifier") or _password(config))
 
 
 def token_for(config, password: str) -> str:
@@ -42,18 +42,52 @@ def token_for(config, password: str) -> str:
     return hmac.new(key, ("gateway:" + password).encode(), hashlib.sha256).hexdigest()
 
 
-def login(config, password: str):
-    """The token for a right password, None otherwise."""
+def _managed_token(config, record):
+    return token_for(config, record["session_secret"])
+
+
+def _matches(config, record, password):
+    if record.get("verifier"):
+        return admin_password.matches(record, password)
     expected = _password(config)
-    if not expected or not hmac.compare_digest(password.encode(), expected.encode()):
+    return bool(expected) and isinstance(password, str) and hmac.compare_digest(password.encode(), expected.encode())
+
+
+def login(config, password: str):
+    record = admin_password.record()
+    if not _matches(config, record, password):
         return None
-    return token_for(config, expected)
+    return _managed_token(config, record) if record.get("verifier") else token_for(config, _password(config))
+
+
+def requires_password_setup(config):
+    return bool((config.get("gateway") or {}).get("require_admin_setup")) and not password_required(config)
+
+
+def _allowed(config, token, record):
+    if record.get("verifier"):
+        expected = _managed_token(config, record)
+    elif _password(config):
+        expected = token_for(config, _password(config))
+    else:
+        return not (config.get("gateway") or {}).get("require_admin_setup")
+    return hmac.compare_digest((token or "").encode(), expected.encode())
 
 
 def allowed(config, token: str) -> bool:
-    if not password_required(config):
-        return True
-    return hmac.compare_digest((token or "").encode(), token_for(config, _password(config)).encode())
+    return _allowed(config, token, admin_password.record())
+
+
+def set_admin_password(config, token, password, *, current=None, setup_code=None):
+    admin_password.validate(password)
+    with admin_password.locked():
+        record = admin_password.record()
+        if record.get("verifier") or _password(config):
+            if not _allowed(config, token, record) or not _matches(config, record, current):
+                raise PermissionError("当前口令不正确，或登录已失效。")
+        elif not admin_password.valid_setup(record, setup_code):
+            raise PermissionError("首次设置授权已失效，请在服务器重新生成。")
+        return _managed_token(config, admin_password.replace(password))
 
 
 def _value(action, value):
@@ -140,12 +174,13 @@ def music_status() -> dict:
 
 
 # G8b step 5: wake words and call names set on this page (core/gateway/settings.py), in effect at once
-SETTING_ACTIONS = {"set_speaker_wake_words", "set_call_names", "set_auto_firmware", "check_releases"}
+SETTING_ACTIONS = {"set_speaker_follow_up", "set_speaker_wake_words", "set_call_names", "set_auto_firmware", "check_releases"}
 
 
 def settings_view(config) -> dict:
     """What the page shows and edits."""
     from core import gateway
+    from core.gateway import settings
     from core.gateway.xiaoai import control as speaker_control, server as speaker_server
 
     server = speaker_control.server
@@ -156,6 +191,7 @@ def settings_view(config) -> dict:
         "releases": {"source": releases.source(config) is not None, "auto": releases.auto_update(),
                      "checked_at": releases.state["checked_at"], "result": releases.state["result"]},
         "speaker": server is not None,
+        "speaker_follow_up": settings.speaker_follow_up(config),
         "speaker_wake_words": speaker_server.wake_words(config),
         "speaker_wake_words_version": server.wake_word_state()["version"]
         if server and hasattr(server, "wake_word_state") else None,
@@ -178,6 +214,12 @@ async def settings_action(config, action, value) -> dict:
             settings.put("auto_firmware", value in (True, "on", "1", 1))
             return {"message": "自动更新项目发布的固件：" + ("开" if releases.auto_update() else "关")}
         return {"message": await releases.run_check(config)}
+    if action == "set_speaker_follow_up":
+        if not isinstance(value, str) or value not in ("on", "off"):
+            raise ControlError("请选择开启或关闭连续对话。")
+        await asyncio.to_thread(settings.put, "speaker_follow_up", value == "on")
+        return {"message": "连续对话已开启。" if value == "on" else "连续对话已关闭。"}
+
     server = speaker_control.server
     if server and hasattr(server, "replace_wake_words") and not password_required(config):
         raise ControlError("请先启用网关管理口令")
