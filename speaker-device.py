@@ -203,6 +203,7 @@ class SpeakerDevice:
         self.mic_open = False
         self.call_agent = None      # 喊了某个 AI 的呼名唤醒：连上后换成它
         self.tts_done = False
+        self.barged_in = False
         self.barge_detector = None
         self.barge_task = None
         self.output_blocked = False
@@ -294,11 +295,16 @@ class SpeakerDevice:
         self.handler = self.decoder = None
         self.output_blocked = True
         self.mic.clear()
+        self.mic_open = False
+        self.waiting_playback = False
+        self.tts_done = False
+        self.barged_in = False
         return socket
 
     def _queue_end(self, generation):
-        if generation == self.generation and not self.closing:
+        if generation == self.generation and not self.closing and self.state != "closing" and self.connected():
             self.output_blocked = True
+            self.state = "closing"
             self.end_task = asyncio.create_task(self.end_conversation(generation))
 
     async def _local_intent(self, text, generation):
@@ -313,10 +319,21 @@ class SpeakerDevice:
                 return False
         if not isinstance(text, str):
             return False
-        text = text.strip().rstrip("。！？!?")
+        text = text.strip(" \t\r\n。！？!?，,、；;．.")
         initial = self.first_utterance
         self.first_utterance = False
-        if re.fullmatch(r"(?:请)?(?:退下(?:吧)?|结束对话(?:吧)?|不需要你了)", text) or (initial and text == "没什么"):
+        if self.barged_in and re.fullmatch(r"(?:请)?别说话了(?:吧)?", text):
+            # Barge-in already stopped playback. Keep the current conversation open.
+            self.barged_in = False
+            self.listen_since = self.clock()
+            self.mic.clear()
+            return True
+        self.barged_in = False
+        if re.fullmatch(
+            r"(?:(?:好的?|嗯|嘿|不用了)[，,、\s]*)?"
+            r"(?:请)?(?:你?退下|结束对话|不需要你了|没你事了|你休息吧|你不用管了)[吧啊呀]?",
+            text,
+        ) or (initial and text == "没什么"):
             await self.end_conversation(generation)
             return True
         return False
@@ -403,7 +420,7 @@ class SpeakerDevice:
                 except Exception as e:
                     logger.bind(tag=TAG).warning(f"让音箱停止播放失败：{type(e).__name__} {e}")
 
-    async def start_listening(self, expect_playback=True, generation=None):
+    async def start_listening(self, expect_playback=True, generation=None, barged_in=False):
         """唤醒以后：连后端、发 listen start。expect_playback：刚让音箱回了"在"，
         要等录音里出现它、放完、回声过去（ECHO_TAIL）才开始发麦克风"""
         generation = self.generation if generation is None else generation
@@ -420,6 +437,7 @@ class SpeakerDevice:
                                     "session_id": self.handler.session_id}))
         self.mic.clear()
         self.state = "listening"
+        self.barged_in = barged_in
         self.listen_since = self.clock()
         self.listen_mark = self.heard
         self.waiting_playback = expect_playback
@@ -435,7 +453,7 @@ class SpeakerDevice:
         if self.barge_detector is None:
             return pcm
         cleaned, detected = self.barge_detector.feed(raw, self.state == "speaking")
-        if self.barge_task is not None and not self.barge_task.done():
+        if not self.closing and self.barge_task is not None and not self.barge_task.done():
             self.interrupt_audio.extend(cleaned)
         elif detected and self.state == "speaking" and self.connected() and self.follow_up():
             self.interrupt_audio = bytearray(self.barge_detector.leading_audio())
@@ -447,7 +465,7 @@ class SpeakerDevice:
             logger.bind(tag=TAG).info(
                 f"音箱检测到用户插话，停止播报并接收新指令（{self.barge_detector.last_detection}）")
             await self.interrupt(generation)
-            if not await self.start_listening(expect_playback=False, generation=generation):
+            if not await self.start_listening(expect_playback=False, generation=generation, barged_in=True):
                 return
             # Echo cancellation keeps running, so do not discard the leading
             # speech while waiting for the loudspeaker's acoustic tail.

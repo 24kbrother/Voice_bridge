@@ -1,12 +1,25 @@
 """Send the current speaker utterance to Aura Grid's existing agent."""
+from dataclasses import dataclass
 from pathlib import Path
 import threading
 import uuid
+from asyncio import AbstractEventLoop
+from collections.abc import Callable
 
 import httpx
 from core.providers.llm.base import LLMProviderBase
 
 SUCCESS_EARCON = "米洛操作成功提示音"
+
+
+@dataclass
+class SpeakerBinding:
+    conversation_id: str
+    gateway_id: str
+    speaker_id: str
+    loop: AbstractEventLoop
+    on_end: Callable[[], None]
+    turn_id: str = ""
 
 
 class LLMProvider(LLMProviderBase):
@@ -21,7 +34,7 @@ class LLMProvider(LLMProviderBase):
         speaker_id = config.get("speaker_id")
         if not gateway_id or not speaker_id:
             return None
-        binding = (conversation_id, gateway_id, speaker_id, loop, on_end)
+        binding = SpeakerBinding(conversation_id, gateway_id, speaker_id, loop, on_end)
         with self._binding_lock:
             self._bindings[session_id] = binding
 
@@ -46,15 +59,17 @@ class LLMProvider(LLMProviderBase):
         except OSError:
             yield "Aura Grid 管家还没有登录。"
             return
+        turn_id = str(uuid.uuid4())
         with self._binding_lock:
             binding = self._bindings.get(session_id)
+            if binding:
+                binding.turn_id = turn_id
         request = {"message": message, "sessionId": f"oh2p:{session_id}"}
         if binding:
-            conversation_id, gateway_id, speaker_id, loop, on_end = binding
-            request["sessionId"] = f"oh2p:{conversation_id}"
+            request["sessionId"] = f"oh2p:{binding.conversation_id}"
             request["voiceContext"] = {
-                "protocolVersion": 1, "gatewayId": gateway_id, "speakerId": speaker_id,
-                "conversationId": conversation_id, "turnId": str(uuid.uuid4()),
+                "protocolVersion": 1, "gatewayId": binding.gateway_id, "speakerId": binding.speaker_id,
+                "conversationId": binding.conversation_id, "turnId": turn_id,
                 "requestId": str(uuid.uuid4()), "capabilities": ["end_conversation"],
             }
         try:
@@ -65,26 +80,33 @@ class LLMProvider(LLMProviderBase):
                     json=request,
                 )
                 if response.status_code == 401:
-                    yield "Aura Grid 登录已失效。"
-                    return
-                response.raise_for_status()
-                result = response.json()
+                    result = {"reply": "Aura Grid 登录已失效。"}
+                else:
+                    response.raise_for_status()
+                    result = response.json()
                 if not isinstance(result, dict):
                     raise ValueError("Invalid Aura response")
         except (httpx.HTTPError, ValueError):
-            yield "暂时无法连接 Aura Grid 管家。"
-            return
+            result = {"reply": "暂时无法连接 Aura Grid 管家。"}
         if binding:
-            with self._binding_lock:
-                if self._bindings.get(session_id) is not binding:
-                    return
-            for action in result.get("terminalActions") or []:
+            def is_current():
+                with self._binding_lock:
+                    return self._bindings.get(session_id) is binding and binding.turn_id == turn_id
+
+            def end_if_current():
+                if is_current():
+                    binding.on_end()
+
+            if not is_current():
+                return
+            actions = result.get("terminalActions")
+            for action in actions if isinstance(actions, list) else []:
                 if (isinstance(action, dict) and action.get("type") == "end_conversation"
-                        and action.get("speakerId") == speaker_id
-                        and action.get("conversationId") == conversation_id
-                        and action.get("turnId") == request["voiceContext"]["turnId"]
+                        and action.get("speakerId") == binding.speaker_id
+                        and action.get("conversationId") == binding.conversation_id
+                        and action.get("turnId") == turn_id
                         and action.get("parameters") == {"acknowledgement": "earcon"}):
-                    loop.call_soon_threadsafe(on_end)
+                    binding.loop.call_soon_threadsafe(end_if_current)
                     return
         reply = result.get("reply")
         outcome = result.get("outcome")
