@@ -1,0 +1,792 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>悟空语音</title>
+<style>
+/* Look from docs/records/gateway-mockup.html (approved 2026-10-25) */
+:root {
+  --bg: #f1f4f9; --panel: #ffffff; --side: #151b2e; --side-text: #c9d0e0; --side-active: #222a42;
+  --text: #1c2333; --muted: #6b7489; --line: #e3e8f0; --accent: #5b5bd6; --accent-soft: #ecebfd;
+  --ok: #18a058; --ok-soft: #e3f6ec; --warn: #d97706; --warn-soft: #fdf1df; --bad: #dc3545; --bad-soft: #fde6e8;
+  --gray-soft: #eef0f4; --shadow: 0 1px 2px rgba(20,30,60,.06), 0 2px 8px rgba(20,30,60,.04);
+  --l-rule: #0e9f8e; --l-front: #5b5bd6; --l-name: #c2410c; --l-filter: #8a94a8;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1320; --panel: #171c2c; --side: #0b0e18; --side-text: #aab3c8; --side-active: #1d2438;
+    --text: #e6e9f2; --muted: #8b94a9; --line: #262d42; --accent: #8b8bf0; --accent-soft: #23264a;
+    --ok-soft: #12301f; --warn-soft: #33260f; --bad-soft: #3a1519; --gray-soft: #20263a;
+    --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1320; --panel: #171c2c; --side: #0b0e18; --side-text: #aab3c8; --side-active: #1d2438;
+  --text: #e6e9f2; --muted: #8b94a9; --line: #262d42; --accent: #8b8bf0; --accent-soft: #23264a;
+  --ok-soft: #12301f; --warn-soft: #33260f; --bad-soft: #3a1519; --gray-soft: #20263a; --shadow: none;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+.app { display: flex; min-height: 100vh; }
+aside { width: 220px; flex: none; background: var(--side); color: var(--side-text); padding: 20px 14px;
+  display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; color: #fff; padding: 0 8px 20px; }
+.brand i { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg,#6d6df2,#2bb5c9);
+  display: grid; place-items: center; font-style: normal; font-size: 15px; }
+nav button { all: unset; display: flex; gap: 10px; align-items: center; width: 100%; box-sizing: border-box;
+  padding: 9px 12px; border-radius: 8px; cursor: pointer; margin-bottom: 2px; border-left: 3px solid transparent; }
+nav button:hover { background: var(--side-active); }
+nav button[aria-current="true"] { background: var(--side-active); color: #fff; border-left-color: var(--accent); }
+nav .count { margin-left: auto; font-size: 12px; opacity: .7; }
+.side-foot { margin-top: auto; font-size: 12.5px; border-top: 1px solid #262d42; padding: 14px 8px 0; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 6px; vertical-align: 1px; }
+.dot.off { background: #7a8294; } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+main { flex: 1; min-width: 0; padding: 28px 36px 60px; }
+.banner { background: var(--bad-soft); color: var(--bad); border-radius: 8px; padding: 8px 14px; font-size: 13px; margin-bottom: 18px; }
+.banner[hidden] { display: none; }
+h1 { font-size: 24px; margin: 0 0 4px; }
+.lead { color: var(--muted); margin: 0 0 22px; }
+h2 { font-size: 14px; color: var(--muted); font-weight: 600; margin: 26px 0 12px; display: flex; align-items: center; gap: 10px; }
+h2::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; box-shadow: var(--shadow); }
+.card h3 { margin: 0 0 2px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.card .sub { color: var(--muted); font-size: 12.5px; }
+.kv { display: grid; grid-template-columns: 76px 1fr; gap: 4px 8px; margin-top: 10px; font-size: 13px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: var(--gray-soft); color: var(--muted); white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.acc { background: var(--accent-soft); color: var(--accent); }
+.off { opacity: .55; }
+.empty { color: var(--muted); padding: 18px; text-align: center; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+.stat .n { font-size: 26px; font-weight: 700; } .stat .sub { margin-top: -2px; }
+.later { color: var(--muted); font-size: 12.5px; margin-top: 26px; }
+table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 13px; }
+th { color: var(--muted); font-weight: 600; background: var(--gray-soft); white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td .fix { color: var(--muted); font-size: 12px; }
+td.nowrap { white-space: nowrap; }
+.layer { font-weight: 600; white-space: nowrap; }
+.layer.skill { color: var(--l-rule); } .layer.agent { color: var(--l-front); } .layer.upstream { color: var(--l-filter); }
+.layer.filter, .layer.wake { color: var(--l-filter); }
+.layer.call { color: var(--l-name); }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.flow { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; }
+.step { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; width: 168px; }
+.step b { display: block; } .step .v { color: var(--accent); font-weight: 600; font-size: 13px; } .step .sub { font-size: 12px; }
+.arrow { align-self: center; color: var(--muted); }
+.branches { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-top: 14px; }
+.branch { border-left: 4px solid var(--line); }
+.branch.rule { border-left-color: var(--l-rule); } .branch.name { border-left-color: var(--l-name); } .branch.front { border-left-color: var(--l-front); }
+.targets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+@media (max-width: 640px) { .step { width: 100%; } .arrow { transform: rotate(90deg); margin: 0 auto; } }
+.chips .label { color: var(--muted); font-size: 13px; padding: 4px 0; }
+.reply { margin-top: 6px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--accent-soft);
+  border-radius: 4px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reply .who { color: var(--accent); font-weight: 600; margin-right: 6px; }
+.reply .wait { color: var(--muted); }
+.chips button { all: unset; cursor: pointer; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 13px; }
+.chips button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.mobile-nav { display: none; }
+@media (max-width: 760px) {
+  aside { display: none; }
+  main { padding: 16px 16px 40px; }
+  .mobile-nav { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 14px; }
+  .mobile-nav button { all: unset; padding: 6px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); white-space: nowrap; }
+  .mobile-nav button[aria-current="true"] { border-color: var(--accent); color: var(--accent); }
+  .tablewrap { overflow-x: auto; }
+  table { min-width: 640px; }
+}
+section[hidden] { display: none; }
+.devices { display: grid; gap: 14px; }
+.device .kv { grid-template-columns: 96px 1fr; }
+.device h4 { margin: 14px 0 0; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.device .cols { display: grid; gap: 4px 28px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tools .pill { cursor: help; }
+.note { color: var(--muted); font-size: 12.5px; margin-top: 10px; }
+.ctl { display: grid; grid-template-columns: 96px 1fr 36px; gap: 8px 10px; align-items: center; margin-top: 10px; font-size: 13px; }
+.ctl label { color: var(--muted); }
+.ctl input[type=range] { width: 100%; accent-color: var(--accent); }
+.ctl output { text-align: right; font-variant-numeric: tabular-nums; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.btn { all: unset; cursor: pointer; padding: 5px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); font-size: 13px; }
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.btn.danger:hover { border-color: var(--bad); color: var(--bad); }
+.btn[disabled] { opacity: .45; pointer-events: none; }
+.login { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.say { display: flex; gap: 8px; margin-top: 12px; }
+.form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 12px; margin-top: 10px; }
+.form label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.form input { min-width: 0; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+.form label.check { display: flex; align-items: center; color: var(--text); grid-column: 1 / -1; }
+.form label.check input { padding: 0; margin: 0 6px 0 0; vertical-align: middle; }
+.form label.check input[type=radio] { margin-left: 10px; }
+.say input { flex: 1; min-width: 0; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+.login input { padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+#toast { position: fixed; right: 20px; bottom: 20px; max-width: min(420px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(0,0,0,.15); font-size: 13px; }
+#toast.bad { border-color: var(--bad); color: var(--bad); }
+#toast[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><i>悟</i>悟空语音</div>
+    <nav id="nav"></nav>
+    <div class="side-foot">
+      <div id="foot-online"><span class="dot off"></span>正在连接后端…</div>
+      <div id="foot-up" style="margin-top:4px;opacity:.7"></div>
+
+    </div>
+  </aside>
+
+  <main>
+    <div class="banner" id="banner" hidden>连不上后端，页面上是最后一次拿到的数据。后端重启后会自动恢复。</div>
+    <div class="mobile-nav" id="mnav"></div>
+
+    <section data-page="overview">
+      <h1>总览</h1>
+      <p class="lead">哪几块板子在线、现在在做什么。每 3 秒刷新。</p>
+      <div class="stats">
+        <div class="card stat"><div class="n" id="s-online">—</div><div class="sub">板子在线</div></div>
+        <div class="card stat"><div class="n" id="s-total">—</div><div class="sub">后端启动以来说的话</div></div>
+        <div class="card stat"><div class="n" id="s-local">—</div><div class="sub">本机就处理完（不经过 AI）</div></div>
+        <div class="card stat"><div class="n" id="s-last">—</div><div class="sub">上一句多久出声</div></div>
+      </div>
+      <h2>板子</h2>
+      <div class="grid" id="boards"></div>
+      <h2>模块 <small>绿色能用，黄色开着但现在没在运行，红色要处理，灰色没开</small></h2>
+      <div class="grid" id="modules"></div>
+    </section>
+
+    <section data-page="devices" hidden>
+      <h1>设备</h1>
+      <p class="lead">板子醒着时自己报上来的信息，以及能在这里改的设置。连上后几秒内读一次，之后每分钟读一次；板子待机时连接是断的，显示上次读到的值，设置要唤醒后再改。</p>
+      <div class="card" id="login" hidden></div>
+      <div class="devices">
+        <div class="card" id="music"></div>
+        <div class="devices" id="devices"></div>
+      </div>
+    </section>
+
+    <section data-page="tasks" hidden>
+      <h1>转交任务</h1>
+      <p class="lead">最近 24 小时交给 Bot 的话、它的回复、念了没有。回复到的时候板子在说话或者在等你说新问题，就先放进"等着念"，空下来再念。</p>
+      <div id="tasks"></div>
+    </section>
+
+    <section data-page="flow" hidden>
+      <h1>工作原理</h1>
+      <p class="lead">按现在的配置画出一句话怎么走。灰色的是没开的；这里的数字都是配置里的，不是统计。</p>
+      <div id="flow"></div>
+    </section>
+
+    <section data-page="log" hidden>
+      <h1>最近的话</h1>
+      <p class="lead">最近 30 句：识别出来的话、走了哪一层、交给了谁、多久出声，交给 AI 的话下面是它的回复。只存在内存里，后端重启后清空。</p>
+      <div class="chips" id="chips"></div>
+      <div class="chips" id="reply-mode"></div>
+      <div class="tablewrap"><table>
+        <thead><tr><th>时间</th><th>板子</th><th>说的话</th><th>走了哪一层</th><th>交给</th><th>出声</th></tr></thead>
+        <tbody id="log"></tbody>
+      </table></div>
+    </section>
+  </main>
+</div>
+<div id="toast" hidden></div>
+<!-- G18c: one file picker outside the device page, so redrawing the page never loses the file picked -->
+<input type="file" id="fw-file" accept=".bin" hidden>
+
+<script>
+const PAGES = [["overview", "◎", "总览"], ["devices", "▣", "设备"], ["log", "☰", "最近的话"], ["tasks", "⇄", "转交任务"],
+  ["flow", "✦", "工作原理"]];
+const SIGNAL = { strong: "强", medium: "中", weak: "弱" };
+const LAYERS = { skill: "① 本机技能", agent: "转交 AI", call: "呼名", filter: "过滤掉", wake: "唤醒", upstream: "上游对话" };
+let data = null, fetchedAt = 0, filter = "all", replyMode = "all";
+try { replyMode = localStorage.getItem("gw-reply-mode") === "voice" ? "voice" : "all"; } catch (e) {}
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const clock = t => new Date(t * 1000).toLocaleTimeString("zh-CN", { hour12: false });
+const duration = s => s >= 3600 ? `${Math.floor(s / 3600)} 小时 ${Math.floor(s % 3600 / 60)} 分`
+  : s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`;
+
+function show(id) {
+  document.querySelectorAll("section").forEach(s => s.hidden = s.dataset.page !== id);
+  document.querySelectorAll("[data-go]").forEach(b => b.setAttribute("aria-current", b.dataset.go === id));
+  try { localStorage.setItem("gw-page", id); } catch (e) {}
+}
+function renderNav() {
+  const n = data ? data.recent.length : 0;
+  const t = data && data.tasks ? data.tasks.running.length + data.tasks.report.length : 0;
+  for (const target of ["nav", "mnav"]) {
+    const current = document.querySelector(`#${target} [aria-current="true"]`)?.dataset.go;
+    document.getElementById(target).innerHTML = PAGES.map(([id, icon, name]) =>
+      `<button data-go="${id}" aria-current="${id === current}">${target === "nav" ? icon + " " : ""}${name}${id === "log" && n && target === "nav" ? `<span class="count">${n}</span>` : ""}${id === "tasks" && t && target === "nav" ? `<span class="count">${t}</span>` : ""}</button>`).join("");
+  }
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-go]"); if (b) show(b.dataset.go); });
+
+function stateText(state) {
+  if (state.kind === "waiting") {
+    const s = state.seconds == null ? null : state.seconds + Math.floor((Date.now() - fetchedAt) / 1000);
+    return `<span class="pill acc">等 Bot 回复${s == null ? "" : " " + duration(s)}</span>`;
+  }
+  if (state.kind === "speaking") return `<span class="pill ok">正在说</span>`;
+  if (state.kind === "listening") return `<span class="pill ok">在听</span>`;
+  if (state.kind === "standby") return `<span class="pill ok">待机</span>`;
+  return `<span class="pill">离线</span>`;
+}
+function renderBoards() {
+  const el = document.getElementById("boards");
+  if (!data.boards.length) { el.innerHTML = `<div class="card empty">后端启动以来还没有板子连上来。</div>`; return; }
+  el.innerHTML = data.boards.map(b => `
+    <div class="card ${b.online ? "" : "off"}">
+      <h3><span class="dot ${b.online ? "" : "off"}"></span>${esc(b.name)}</h3>
+      <div class="sub">${esc([b.type, b.version].filter(Boolean).join(" · "))}</div>
+      <dl class="kv"><dt>现在</dt><dd>${stateText(b.state)}</dd>
+      <dt>唤醒词</dt><dd>${esc(b.wake || "—")}${b.wake_pending ? `<span class="pill">等重启下载后生效</span>` : ""}</dd>
+      <dt>交给</dt><dd>${esc(b.agent)}</dd>
+      <dt>地址</dt><dd>${esc(b.ip || "—")}</dd>
+      ${b.online ? "" : `<dt>上次</dt><dd>${b.seen ? clock(b.seen) : "—"}</dd>`}</dl>
+    </div>`).join("");
+}
+const ago = t => duration(Math.max(0, Math.round(Date.now() / 1000 - t)));
+const mb = n => n == null ? "—" : (n / 1048576).toFixed(n % 1048576 ? 1 : 0) + " MB";
+// The firmware writes __DATE__ "T" __TIME__ "Z", but that is the build machine's local time, not UTC.
+const built = s => s ? s.replace(/T(?=\d)/, " ").replace(/Z$/, "") : s;
+let token = "", busyUntil = 0;
+try { token = localStorage.getItem("gw-token") || ""; } catch (e) {}
+const canControl = () => data && (!data.password || token);
+function toast(text, bad) {
+  const el = document.getElementById("toast");
+  el.textContent = text; el.className = bad ? "bad" : ""; el.hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => el.hidden = true, bad ? 8000 : 4000);
+}
+async function post(url, body) {
+  const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Gateway-Token": token },
+    body: JSON.stringify(body) });
+  const result = await response.json().catch(() => ({ error: "后端没有回应" }));
+  if (response.status === 401) { token = ""; try { localStorage.removeItem("gw-token"); } catch (e) {} renderLogin(); }
+  if (!response.ok) throw new Error(result.error || response.status);
+  return result;
+}
+// G18c: firmware for this board: upload (checked by the backend), then now or at next boot
+async function uploadFirmware(device, file, force) {
+  toast(`正在上传 ${file.name}（${mb(file.size)}）……`);
+  try {
+    const response = await fetch(`/gateway/api/firmware?device=${encodeURIComponent(device)}${force ? "&force=1" : ""}`,
+      { method: "POST", headers: { "Content-Type": "application/octet-stream", "X-Gateway-Token": token }, body: file });
+    const result = await response.json().catch(() => ({ error: "后端没有回应" }));
+    if (response.status === 409 && result.confirm) { if (confirm(result.confirm)) return uploadFirmware(device, file, true); return; }
+    if (!response.ok) throw new Error(result.error || response.status);
+    toast(`收下了：${result.version}（${result.built} 编译）。` + (result.newer
+      ? "这个型号的板子下次开机会自己更新；板子醒着时也可以点「立即更新」。"
+      : "不比板子上的新，开机不会自动装，要装就点「立即更新」。"));
+  } catch (e) { toast(e.message, true); }
+  refresh();
+}
+function firmwareBlock(b) {
+  if (!canControl() || !(b.info?.tools || []).some(t => t.name === "self.upgrade_firmware")) return "";
+  const files = (data.firmware || []).filter(f => f.type === (b.variant || b.type) || f.type === b.type), dev = esc(b.id);
+  return `<h4>固件 <small>板子上是 ${esc(b.version || "—")}</small></h4>
+    <div class="btns"><button class="btn" data-upload data-dev="${dev}">选择固件文件并上传</button></div>
+    ${files.map(f => `<div class="say"><span>${esc(f.version)} · ${mb(f.size)} · ${clock(f.time)} 传的</span>
+      <button class="btn danger" data-act="firmware_now" data-dev="${dev}" data-val="${esc(f.file)}" ${b.online ? "" : "disabled"}
+        data-ask="给${esc(b.name)}装 ${esc(f.version)}？板子会下载、写入、重启，下载时不要断电。">立即更新</button>
+      <button class="btn" data-act="firmware_delete" data-val="${esc(f.file)}" data-ask="删掉 ${esc(f.file)}？">删除</button></div>`).join("")}
+    <p class="note">请选择编译生成的应用固件 .bin 文件。上传时会检查固件项目标识、板子型号、芯片和版本。
+      比板子新的，这个型号的板子下次开机自己下载更新；「立即更新」要板子醒着。新固件起不来会退回旧版。</p>`;
+}
+let uploadFor = "";  // the board the picker was opened for
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-upload]"); if (!b) return;
+  uploadFor = b.dataset.dev; document.getElementById("fw-file").click();
+});
+document.getElementById("fw-file").addEventListener("change", e => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";  // picking the same file again fires change again
+  if (file) uploadFirmware(uploadFor, file);
+});
+// The speaker's play / pause button flips at once; it flips back if the speaker says no
+const FLIP = { speaker_play: "playing", speaker_pause: "paused" };
+async function act(action, device, value, ask, slider) {
+  if (ask && !confirm(ask)) return;
+  // Only a slider waits before the page is redrawn, so it does not jump back while being dragged
+  if (slider) busyUntil = Date.now() + 1500;
+  const s = FLIP[action] && (data.boards.find(b => b.id === device)?.info || {}).speaker, before = s && s.play;
+  if (s) { s.play = FLIP[action]; renderDevices(); }
+  try { toast((await post("/gateway/api/control", { action, device, value })).message); busyUntil = 0; refresh(); }
+  catch (e) { if (s) { s.play = before; renderDevices(); } toast(e.message, true); }
+}
+function renderLogin() {
+  const el = document.getElementById("login");
+  el.hidden = !(data && data.password && !token);
+  if (el.hidden) return;
+  if (el.querySelector("input")) return;  // keep what is being typed
+  el.innerHTML = `<div class="login"><span>输入口令后可以在这页上改设置：</span>
+    <input type="password" id="pw" autocomplete="current-password"><button class="btn" id="pw-go">进入</button></div>`;
+}
+async function login() {
+  try {
+    token = (await post("/gateway/api/login", { password: document.getElementById("pw").value })).token;
+    try { localStorage.setItem("gw-token", token); } catch (e) {}
+    document.getElementById("login").innerHTML = ""; render();
+  } catch (e) { toast(e.message, true); }
+}
+document.addEventListener("click", e => {
+  if (e.target.id === "pw-go") return login();
+  const b = e.target.closest("button[data-act]"); if (!b) return;  // sliders act on "change"
+  // "说一句话": the text comes from the box next to the button
+  let value = b.dataset.from ? document.getElementById(b.dataset.from).value : b.dataset.val;
+  if (b.dataset.act === "set_speaker_wake_words") {
+    const version = document.getElementById(b.dataset.from).dataset.version;
+    if (version !== "") value = { words: value, expectedVersion: Number(version) };
+  }
+  if (b.dataset.agent) value = { agent: b.dataset.agent, names: value };  // 呼名：哪个 AI 的
+  act(b.dataset.act, b.dataset.dev, value, b.dataset.ask);
+});
+document.addEventListener("keydown", e => {
+  if (e.target.id === "pw" && e.key === "Enter") login();
+  if (e.target.matches("input[data-keep]") && e.key === "Enter") e.target.nextElementSibling?.click();
+});
+document.addEventListener("input", e => {
+  if (e.target.matches("input[type=range]")) { busyUntil = Date.now() + 3000; e.target.nextElementSibling.value = e.target.value; }
+});
+document.addEventListener("change", e => {
+  const r = e.target.closest("input[data-act]"); if (r) act(r.dataset.act, r.dataset.dev, Number(r.value), null, true);
+});
+const slider = (label, action, dev, value, off) => `<label>${label}</label>
+  <input type="range" min="0" max="100" value="${value ?? 50}" data-act="${action}" data-dev="${esc(dev || "")}" ${off ? "disabled" : ""}>
+  <output>${value ?? "—"}</output>`;
+function renderMusic() {
+  const m = data.music || {}, on = canControl();
+  const now = m.title ? `${esc(m.artist)}的${esc(m.title)}` : "没有在放歌";
+  const state = { playing: `<span class="pill ok">正在放</span>`, paused: `<span class="pill">已暂停</span>` }[m.state] || "";
+  document.getElementById("music").innerHTML = `<h3>点歌（这台 Mac）</h3>
+    <div class="sub">歌在这台 Mac 上放，板子待机也能控制。</div>
+    <dl class="kv"><dt>现在</dt><dd>${now} ${state}</dd></dl>
+    ${on ? `<div class="btns">
+      <button class="btn" data-act="music_previous">⏮ 上一首</button>
+      ${m.state === "paused" ? `<button class="btn" data-act="music_resume">▶ 继续</button>`
+        : `<button class="btn" data-act="music_pause" ${m.state === "playing" ? "" : "disabled"}>⏸ 暂停</button>`}
+      <button class="btn" data-act="music_next" ${m.title ? "" : "disabled"}>下一首 ⏭</button>
+      <button class="btn" data-act="music_stop" ${m.title ? "" : "disabled"}>⏹ 停止</button></div>
+    <div class="ctl">${slider("电脑音量", "mac_volume", "", m.mac_volume)}</div>` : ""}`;
+}
+function boardControls(b, i) {
+  if (!canControl()) return "";
+  const off = !b.online, tools = new Set((i?.tools || []).map(t => t.name));
+  return `<h4>设置${off ? "（板子待机中：唤醒后再改）" : ""}</h4>
+    <div class="ctl">${slider("板子音量", "volume", b.id, i?.volume, off)}${slider("屏幕亮度", "brightness", b.id, i?.brightness, off)}</div>
+    <div class="btns">
+      ${""/* 没有深浅色主题按钮：宗主的眼睛界面（eye_display.h）换了主题后立刻 ApplyMonochrome() 涂回黑底白字，三块板子都看不出变化（2026-11-03 查固件） */}
+      <button class="btn danger" data-act="reboot" data-dev="${esc(b.id)}" data-ask="重启${esc(b.name)}？重启后十几秒会自己连回来。" ${off ? "disabled" : ""}>重启板子</button>
+      ${tools.has("self.system.reconfigure_wifi") ? `<button class="btn danger" data-act="wifi_config" data-dev="${esc(b.id)}"
+        data-ask="让${esc(b.name)}进入配网模式？板子会断开 WiFi，要用手机连它的配网热点重新选 WiFi。" ${off ? "disabled" : ""}>WiFi 配网</button>` : ""}
+    </div>
+    ${tools.has("self.assets.set_download_url") ? `<h4>唤醒词</h4>
+    <div class="say"><input id="wake-${esc(b.id).replace(/\W/g, "")}" data-keep value="${esc(b.wake || "")}" placeholder="中文，2–8 个字，比如 你好悟空" ${off ? "disabled" : ""}>
+      <button class="btn danger" data-act="board_wake_word" data-dev="${esc(b.id)}" data-from="wake-${esc(b.id).replace(/\W/g, "")}"
+        data-ask="改${esc(b.name)}的唤醒词？板子会重启，开机下载约 4–5 MB 的资源包，下载时不要断电。" ${off ? "disabled" : ""}>保存并重启</button></div>
+    <p class="note">${b.wake_pending ? `<b>「${esc(b.wake)}」已发给板子，等它重启、下载资源包后生效</b>（屏幕上有进度）；用新唤醒词叫醒一次后这行提示消失。`
+      : "只能是中文（2–8 个字，4–6 个字最好）。板子重启、下载资源包后生效，不用刷固件。"}</p>` : ""}`;
+}
+const kv = rows => `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v ?? "—"}</dd>`).join("")}</dl>`;
+// Redrawing keeps what is typed into the text boxes (wake words, call names, "说一句话") and where the
+// cursor is, so nothing has to pause the page (2026-11-03 你定：只有拖滑块时才不重画)
+function keepTyping(el, draw) {
+  const typed = new Map([...el.querySelectorAll("input[data-keep]")]
+    .filter(x => x.value !== x.defaultValue || x.checked !== x.defaultChecked || x === document.activeElement)
+    .map(x => [x.id, { value: x.value, checked: x.checked, version: x.dataset.version, focus: x === document.activeElement, start: x.selectionStart, end: x.selectionEnd }]));
+  draw();
+  for (const [id, t] of typed) {
+    const x = document.getElementById(id); if (!x) continue;
+    x.value = t.value; x.checked = t.checked;
+    if (t.version !== undefined) x.dataset.version = t.version;
+    if (t.focus) { x.focus(); try { x.setSelectionRange(t.start, t.end); } catch (e) {} }
+  }
+}
+function renderDevices() {
+  const el = document.getElementById("devices");
+  if (!data.boards.length) { keepTyping(el, () => el.innerHTML = `<div class="card empty">后端启动以来还没有板子连上来。</div>` + speakerFlashCard() + speakerSetupCard()); return; }
+  keepTyping(el, () => el.innerHTML = data.boards.map(b => {
+    const i = b.info;
+    const head = `<h3><span class="dot ${b.online ? "" : "off"}"></span>${esc(b.name)}</h3>
+      <div class="sub">${esc([b.id, b.type].filter(Boolean).join(" · "))}</div>`;
+    if (b.bridge) return speakerCard(b, head);
+    if (!i) return `<div class="card device ${b.online ? "" : "off"}">${head}
+      <p class="note">${b.online ? "正在读……板子连上后几秒钟内会读到。" : "还没读到过：唤醒板子后几秒钟内自动读取。"}</p></div>`;
+    const w = i.wifi || {}, f = i.firmware || {}, tools = i.tools || [];
+    const signal = w.rssi != null ? `${w.rssi} dBm${w.signal ? "（" + (SIGNAL[w.signal] || w.signal) + "）" : ""}`
+      : SIGNAL[w.signal] || w.signal;
+    const battery = i.battery ? `${i.battery.level}%${i.battery.charging ? "，充电中" : ""}` : null;
+    return `<div class="card device ${b.online ? "" : "off"}">${head}
+      <div class="cols">
+        <div><h4>网络</h4>${kv([["WiFi", esc(w.ssid) || null], ["信号", esc(signal) || null],
+          ["信道", w.channel], ["IP", esc(i.ip || b.ip) || null]])}</div>
+        <div><h4>固件</h4>${kv([["版本", esc(f.version) || null], ["编译于", esc(built(f.built)) || null],
+          ["运行分区", esc(f.partition) || null], ["ESP-IDF", esc(f.idf) || null]])}</div>
+        <div><h4>硬件</h4>${kv([["芯片", esc(i.chip) || null], ["Flash", mb(i.flash)],
+          ["最低剩余内存", i.heap_min == null ? null : Math.round(i.heap_min / 1024) + " KB"],
+          ["屏幕", i.display ? i.display.join(" × ") : null],
+          ...(i.temperature != null ? [["芯片温度", i.temperature.toFixed(1) + " ℃"]] : []),
+          ...(battery ? [["电量", battery]] : [])])}</div>
+        <div><h4>声音和屏幕</h4>${kv([["音量", i.volume], ["亮度", i.brightness]])}</div>
+      </div>
+      ${boardControls(b, i)}
+      ${firmwareBlock(b)}
+      <h4>MCP 工具（${tools.length}）</h4>
+      <div class="tools">${tools.length ? tools.map(t => `<span class="pill ${t.user_only ? "" : "acc"}" title="${esc(t.description)}">${esc(t.name)}${t.user_only ? " · 仅后端" : ""}</span>`).join("") : `<span class="note">没读到</span>`}</div>
+      <p class="note">紫色是 AI 能调的工具；"仅后端"的不给 AI，只有后端能调（改唤醒词、重启、升级固件都用它们）。最低剩余内存是开机以来的最低值；固件不报 PSRAM。
+        ${b.online ? "" : "板子待机中，"}读取于 ${clock(i.read_at)}（${ago(i.read_at)}前）。</p>
+    </div>`;
+  }).join("") + speakerFlashCard() + speakerSetupCard() + callNamesCard() + releasesCard());
+}
+// G18e: firmware the project owner publishes (signed), checked hourly, put in data/bin when it passes
+function releasesCard() {
+  const r = (data.settings || {}).releases; if (!r) return "";
+  const when = r.checked_at ? `上次查：${clock(r.checked_at)}（${ago(r.checked_at)}前）· ${esc(r.result)}` : esc(r.result);
+  return `<div class="card device"><h3>项目发布的固件</h3>
+    <div class="sub">${r.source ? when : "这台后端没开（配置 gateway.firmware_releases: false）"}</div>
+    ${canControl() && r.source ? `<div class="btns">
+      <button class="btn ${r.auto ? "on" : ""}" data-act="set_auto_firmware" data-val="${r.auto ? "off" : "on"}">${r.auto ? "自动更新：开（点一下关）" : "自动更新：关（点一下开）"}</button>
+      <button class="btn" data-act="check_releases">现在查</button></div>` : ""}
+    <p class="note">项目主人发布新固件后，每小时查一次：签名验过、文件和清单对得上、型号对得上，才放进来，你的板子下次开机自己更新。
+      只有项目主人能发布；这里只会更新连着这台后端的板子。关了以后不再自动下载，点"现在查"还能手动拿。</p>
+  </div>`;
+}
+// G19d: the Xiaomi speaker (no MCP): what the backend reads on it with fixed read-only commands
+const PLAY = { idle: "没在放", playing: "在放", paused: "暂停" };
+function speakerCard(b, head) {
+  const s = (b.info || {}).speaker;
+  const where = b.online ? "连着后端（4399 端口）" : "没连上后端：音箱关机、断网，或者 Client 没在跑";
+  if (!s) return `<div class="card device ${b.online ? "" : "off"}">${head}
+    <p class="note">小米音箱直接接进后端，${where}。${b.online ? "连上后几秒钟内会读到设备信息。" : ""}</p></div>`;
+  return `<div class="card device ${b.online ? "" : "off"}">${head}
+    <div class="cols">
+      <div><h4>设备</h4>${kv([["型号", esc(s.model || s.hardware) || null], ["序列号", esc(s.sn) || null],
+        ["MAC", esc(s.mac) || null], ["IP", esc(b.ip) || null]])}</div>
+      <div><h4>系统</h4>${kv([["版本", esc(s.rom) || null], ["渠道", esc(s.channel) || null],
+        ["启动分区", esc(s.boot) || null]])}</div>
+      <div><h4>声音</h4>${kv([["音量", s.volume], ["播放", PLAY[s.play] || null]])}</div>
+      <div><h4>唤醒</h4>${kv([["唤醒词", esc(b.wake) || null], ["交给", esc(b.agent) || null]])}</div>
+    </div>
+    ${speakerControls(b, s)}
+    <p class="note">小米音箱直接接进后端，${where}；没有屏幕，也没有 MCP 工具。这些信息是后端在音箱上执行固定的只读命令读到的，每 15 秒读一次。
+      ${b.online ? "" : "下面是上次读到的，"}读取于 ${clock(s.read_at)}（${ago(s.read_at)}前）。</p>
+  </div>`;
+}
+// G19d step 2: fixed commands on the speaker (core/gateway/xiaoai/control.py); only while it is connected
+function speakerControls(b, s) {
+  if (!canControl()) return "";
+  const off = !b.online ? "disabled" : "", dev = esc(b.id), box = "say-" + dev.replace(/\W/g, "");
+  return `<h4>控制${b.online ? "" : "（音箱没连着后端）"}</h4>
+    <div class="ctl">${slider("音箱音量", "speaker_volume", b.id, s.volume, !b.online)}</div>
+    <div class="btns">
+      ${s.play === "playing" ? `<button class="btn" data-act="speaker_pause" data-dev="${dev}" ${off}>⏸ 暂停</button>`
+        : `<button class="btn" data-act="speaker_play" data-dev="${dev}" ${off}>▶ 继续播放</button>`}
+      <button class="btn danger" data-act="speaker_stop_xiaoai" data-dev="${dev}" ${off}>打断小爱</button>
+    </div>
+    <div class="say"><input id="${box}" data-keep maxlength="100" placeholder="让音箱说一句话（最多 100 字），回车发送" ${off}>
+      <button class="btn" data-act="speaker_say" data-dev="${dev}" data-from="${box}" ${off}>说</button></div>
+    ${speakerWakeEditor()}`;
+}
+// G25 ③: flash the patched firmware from this page (core/gateway/xiaoai/flash_job.py): the backend makes the image,
+// waits for the speaker's burn mode on USB (no browser chooser), backs up, writes one side and checks it
+function speakerFlashCard() {
+  const f = data.speaker_flash; if (!f || !canControl()) return "";
+  const c = f.check || {}, j = f.job || {}, steps = j.steps || [], running = j.state === "running";
+  const names = (j.dry_run ? f.dry_run_steps : f.steps) || [];
+  const pills = j.state === "idle" ? "" : `<div class="tools">${names.map((t, i) => {
+    const st = (steps[i] || {}).state;
+    return `<span class="pill ${st === "done" ? "ok" : st === "running" ? "acc" : ""}">${st === "done" ? "✓ "
+      : st === "running" ? "… " : st === "error" ? "✗ " : ""}${t}</span>`; }).join("")}</div>`;
+  const now = steps[steps.length - 1] || {};
+  const plug = running && now.name === "等音箱进刷机模式";
+  const r = j.result || {};
+  const outcome = plug ? `<p class="note"><b style="color:var(--accent)">现在拔掉音箱的电源，等 3 秒再插上</b>（数据线一直插着这台电脑）。
+      音箱一进刷机模式后端就会接住，不用点别的。</p>`
+    : running ? `<p class="note">${esc(now.name || "")}${now.detail ? "：" + esc(now.detail) : ""}</p>`
+    : j.state === "error" ? `<p class="note"><b style="color:var(--bad)">没刷成：${esc(j.error)}</b></p>`
+    : j.state === "cancelled" ? `<p class="note">${esc(j.error)}</p>`
+    : j.state === "done" && r.dry_run ? `<p class="note"><b>只读试过了，什么都没写</b>：接得住这台音箱。按 ${esc(r.version)} 的官方包比对，
+      真刷会写 ${r.slot} 号，${r.kept} 号的官方系统不动。只读备份在 <code>${esc(r.backup)}</code>。音箱现在停在刷机模式，拔掉电源再插上就正常开机。</p>`
+    : j.state === "done" ? `<p class="note"><b>刷好了</b>：${esc(r.version)} 的补丁系统写在 ${r.slot} 号，${r.kept} 号的官方系统没动，当退路。
+      只读备份在 <code>${esc(r.backup)}</code>。现在拔掉音箱电源再插上，等小爱开机出声，再在下面"接入小米音箱 Pro"里填音箱 IP 和刚设的密码装 Client。
+      ${r.tested ? "" : `<b style="color:var(--warn)">这个版本没试过，开机后先确认小爱正常。</b>`}</p>` : "";
+  const form = !c.ok ? `<p class="note"><b style="color:var(--warn)">这台电脑还不能刷：</b></p>
+      <ul class="note">${(c.missing || []).map(m => `<li>${esc(m)}</li>`).join("")}</ul>` : `
+    <div class="form">
+      <label>音箱现在的版本<input id="fl-version" data-keep value="${esc((f.tested || [])[0] || "")}" placeholder="比如 1.62.2"></label>
+      <label>要设的 root 密码<input id="fl-pw" type="password" data-keep autocomplete="new-password" placeholder="SSH 登录用"></label>
+      <label>再输一次<input id="fl-pw2" type="password" data-keep autocomplete="new-password"></label>
+    </div>
+    <div class="form">
+      <label class="check"><span>写哪一边：
+        <input id="fl-slot-auto" type="radio" name="fl-slot" value="" data-keep checked> 自动（推荐）
+        <input id="fl-slot-0" type="radio" name="fl-slot" value="0" data-keep> 0 号
+        <input id="fl-slot-1" type="radio" name="fl-slot" value="1" data-keep> 1 号</span></label>
+      <label class="check"><span><input id="fl-delay" type="checkbox" data-keep> 设 bootdelay 15（以后更容易再进刷机模式，开机慢几秒）</span></label>
+      <label class="check"><span><input id="fl-risk" type="checkbox" data-keep> 我知道刷机有变砖的可能，风险自负</span></label>
+    </div>
+    <div class="btns">
+      <button class="btn" data-flash="start" ${running ? "disabled" : ""}>开始</button>
+      <button class="btn" data-flash="dry" ${running ? "disabled" : ""}>只读试一次（不写）</button>
+      ${running && !j.writing ? `<button class="btn danger" data-flash="cancel">停下</button>` : ""}</div>`;
+  return `<div class="card device"><h3>给小米音箱刷补丁固件</h3>
+    <div class="sub">开 SSH、关小米自动升级、开机运行悟空语音客户端；只写 A/B 两边中的一边，另一边的官方系统不动</div>
+    ${form}${pills}${outcome}
+    <p class="note">音箱用能传数据的 Type-C 线直插这台电脑（不要经过扩展坞）。点「开始」后，后端先查小米的官方包、下载、打补丁做镜像（版本在米家 App → 音箱 → 设置 → 检查更新里看，
+      最好先升到最新），做好后提示你拔电再插；「只读试一次」做到选边就停、不写音箱，可以先用它确认接得住、选边对不对；接住刷机模式后先把 6 个分区只读备份到这台电脑，再选边：一边的内核和系统都和官方包一样才算官方的一边，
+      只写另一边，两边都对不上就不写；也可以自己选写 0 号还是 1 号，但另一边必须是官方的，不然没有退路，照样不写。写进去都读回来逐字节核对，都对了才切启动分区；中途出错不切，音箱照旧从原来那边启动。
+      root 密码只用来做镜像，不保存；它经这个页面发给后端时没有加密，只在自己家的局域网里用。只在 OH2P、系统 ${esc((f.tested || []).join("、"))} 上完整做过。</p>
+  </div>`;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-flash]"); if (!b) return;
+  if (b.dataset.flash === "cancel") return act("speaker_flash_cancel", "", {});
+  const version = document.getElementById("fl-version").value.trim();
+  const picked = document.querySelector("input[name=fl-slot]:checked")?.value;
+  const slot = picked ? { slot: Number(picked) } : {};
+  if (b.dataset.flash === "dry") {
+    if (!version) return toast("先填音箱现在的版本", true);
+    return act("speaker_flash_start", "", { version, dry_run: true, ...slot },
+      `只读试一次？做镜像、接住刷机模式、备份、选边，到这里就停，不写音箱；不用填密码。`);
+  }
+  const pw = document.getElementById("fl-pw"), pw2 = document.getElementById("fl-pw2");
+  if (!version) return toast("先填音箱现在的版本", true);
+  if (!pw.value) return toast("先填要设的 root 密码", true);
+  if (pw.value !== pw2.value) return toast("两次密码不一样", true);
+  if (!document.getElementById("fl-risk").checked) return toast("先勾选「我知道刷机有变砖的可能」", true);
+  const value = { version, password: pw.value, confirm: true, ...slot };
+  if (document.getElementById("fl-delay").checked) value.bootdelay = 15;
+  pw.value = pw2.value = "";  // used once: not kept in the page either
+  act("speaker_flash_start", "", value, `开始给音箱刷 ${version} 的补丁固件${picked ? `，写 ${picked} 号` : ""}？做好镜像后会提示你拔电再插。`);
+});
+// G25 ①: connect a Xiaomi speaker from this page (core/gateway/xiaoai/setup.py): turn the speaker link on
+// (token, wake-word model in the background), then install the Client over SSH; the root password is used once
+const INSTALL_STEPS = ["连接音箱", "看音箱的型号和版本", "写入 Client 和开机脚本", "核对", "启动"];
+function speakerSetupCard() {
+  const s = data.speaker_setup; if (!s) return "";
+  const m = s.model_job || {}, j = s.install || {}, on = canControl();
+  const model = { done: "已有", extracting: "下好了，正在解压", idle: "没有",
+    downloading: `正在下载 ${mb(m.done)}${m.total ? " / " + mb(m.total) : ""}`,
+    error: `下载失败：${esc(m.error)}` }[s.model] || esc(s.model);
+  const link = !s.enabled ? "关" : s.listening ? "开，4399 端口在等音箱连接"
+    : s.model !== "done" ? "开，唤醒词模型下好后开始等音箱连接" : "开，4399 端口还没开（看后端日志）";
+  const done = j.state === "done" ? INSTALL_STEPS.length : Math.max(0, (j.steps || []).length - 1);
+  const steps = j.state === "idle" ? "" : `<div class="tools">${INSTALL_STEPS.map((t, i) => `<span class="pill ${i < done ? "ok"
+    : i === done && j.state === "running" ? "acc" : ""}">${i < done ? "✓ " : i === done && j.state === "running" ? "… "
+    : i === done && j.state === "error" ? "✗ " : ""}${t}</span>`).join("")}</div>`;
+  const r = j.result || {};
+  const outcome = j.state === "running" ? `<p class="note">正在给 ${esc(j.host)} 装……</p>`
+    : j.state === "error" ? `<p class="note"><b style="color:var(--bad)">${esc(j.host)} 没装成：${esc(j.error)}</b></p>`
+    : j.state === "done" ? `<p class="note"><b>${esc(j.host)} 装好了</b>：${esc(r.model)} · 系统 ${esc(r.rom)} · ${esc(r.boot || "—")}。
+      ${r.restarted ? "Client 已重启，几秒后重新连上后端。" : "开机脚本已启动，约 20 秒后连上后端，音箱会“嘀”一声。"}
+      ${r.disabled ? `<b style="color:var(--warn)">音箱上的悟空语音客户端已暂停（有 /data/open-xiaoai/disabled），它不会连后端。</b>` : ""}</p>` : "";
+  return `<div class="card device"><h3>接入小米音箱 Pro</h3>
+    <div class="sub">给刷好补丁固件的小米智能音箱 Pro（OH2P）装上 Client，让它连这台后端</div>
+    ${kv([["音箱接入", link], ["唤醒词模型", model], ["token", s.token ? "已有" : "打开时生成"]])}
+    ${on ? `<div class="btns">
+      ${s.enabled ? "" : `<button class="btn" data-act="speaker_enable">打开音箱接入</button>`}
+      ${s.enabled && s.model === "error" ? `<button class="btn" data-act="speaker_model_download">重新下载唤醒词模型</button>` : ""}</div>
+    <h4>装 Client</h4>
+    <div class="form">
+      <label>音箱 IP<input id="sp-host" data-keep value="${esc(j.host)}" placeholder="比如 192.168.1.20"></label>
+      <label>root 密码<input id="sp-pw" type="password" data-keep autocomplete="off" placeholder="刷补丁固件时设的"></label>
+      <label>后端地址<input id="sp-server" data-keep value="${esc(s.server)}" placeholder="ws://这台电脑的局域网 IP:4399"></label>
+    </div>
+    <div class="btns">
+      <button class="btn" data-setup="install" ${j.state === "running" ? "disabled" : ""}>装到音箱上</button>
+      <button class="btn danger" data-setup="forget">忘记旧指纹</button></div>
+    ${steps}${outcome}` : ""}
+    <p class="note">先在上面「给小米音箱刷补丁固件」里刷好（或照 zongzhu-speaker/README.md 用脚本刷；会开 SSH，设 root 密码）。这里做的和 install_client.sh 一样：
+      只认 OH2P，写入 Client、后端地址、token 和开机脚本，核对后启动；装过的再装一次就是更新。root 密码只用这一次，不保存；
+      它经这个页面发给后端时没有加密，只在自己家的局域网里用。后端地址是自动算的${s.docker ? "（Docker 里用配置里的 IP）" : ""}，不对就改；
+      电脑的 IP 会写进音箱，要在路由器上给电脑固定 IP。第一次连会记下音箱的 SSH 指纹，以后指纹变了就不连：
+      音箱重新刷过机才点「忘记旧指纹」，没刷过机却变了，可能连到了别的设备。</p>
+  </div>`;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-setup]"); if (!b) return;
+  const host = document.getElementById("sp-host").value.trim();
+  if (!host) return toast("先填音箱 IP", true);
+  if (b.dataset.setup === "forget")
+    return act("speaker_forget_key", "", { host }, `忘记 ${host} 的旧 SSH 指纹？只有音箱重新刷过机时才这样做。`);
+  const pw = document.getElementById("sp-pw"), password = pw.value;
+  pw.value = "";  // used once: not kept in the page either
+  act("speaker_install", "", { host, password, server: document.getElementById("sp-server").value.trim() },
+    `给 ${host} 装 Client？已经在跑的 Client 会重启一次。`);
+});
+// G8b step 5: wake words and call names, saved on this page (data/gateway_settings.json), in effect at once
+const joinWords = list => (list || []).join("、");
+function speakerWakeEditor() {
+  const st = data.settings || {};
+  return `<h4>唤醒词</h4>
+    <div class="say"><input id="wake-speaker" data-keep data-version="${st.speaker_wake_words_version ?? ""}" value="${esc(joinWords(st.speaker_wake_words))}" placeholder="比如：悟空、你好悟空">
+      <button class="btn" data-act="set_speaker_wake_words" data-from="wake-speaker">保存</button></div>
+    <p class="note">几个词用顿号或逗号隔开，最多 10 个；改完马上生效，不用重启。下面"呼名"里每个 AI 的名字也能直接唤醒音箱。
+      ${st.skipped && st.skipped.length ? `<b>唤醒词模型认不了：${esc(joinWords(st.skipped))}</b>，音箱不会被它们唤醒。` : ""}</p>`;
+}
+function callNamesCard() {
+  const st = data.settings || {}, rows = st.call_names || [];
+  if (!canControl() || !rows.length) return "";
+  return `<div class="card device"><h3>呼名</h3>
+    <div class="sub">喊 AI 的名字就交给它：板子上先唤醒再说"嗨 + 名字"；小米音箱上直接喊名字</div>
+    ${rows.map(r => `<h4>${esc(r.label)}</h4>
+      <div class="say"><input id="call-${esc(r.agent)}" data-keep value="${esc(joinWords(r.names))}" placeholder="比如：bot、波特">
+        <button class="btn" data-act="set_call_names" data-agent="${esc(r.agent)}" data-from="call-${esc(r.agent)}">保存</button></div>`).join("")}
+    <p class="note">几个名字用顿号或逗号隔开；可以把识别常听成的写法也加上（比如把 bot 听成 but，就加个 but）。留空就不能用名字叫这个 AI。改完马上生效。</p>
+  </div>`;
+}
+// G17: each skill / AI / device link, checked by the backend (core/gateway/modules.py, every 10 s)
+function renderModules() {
+  const list = data.modules || [];
+  document.getElementById("modules").innerHTML = list.map(m => `
+    <div class="card ${m.state === "off" ? "off" : ""}">
+      <h3><span class="dot ${m.state === "ok" ? "" : m.state}"></span>${esc(m.name)}</h3>
+      <div class="sub">${esc(m.kind)}</div><div class="note">${esc(m.detail)}</div>
+    </div>`).join("");
+}
+// G17: what was handed to the Bot (core/gateway/tasks.py, from its reply directory)
+function renderTasks() {
+  const el = document.getElementById("tasks"), t = data.tasks;
+  if (!t) { el.innerHTML = `<div class="card empty">没开 Grok Bot，或者它的配置里没有回传目录：回复只在 Grok 对话里，这里看不到。</div>`; return; }
+  const now = Date.now() / 1000;
+  const card = (x, extra) => `<div class="card">
+      <h3>${esc(x.question || "（这条没记下问的话）")}</h3>
+      <div class="sub">${esc(x.board)} · ${clock(x.created)} 交出 · ${extra}</div>
+      ${x.reply ? `<div class="reply"><span class="who">Bot</span>${esc(x.reply)}</div>` : ""}
+    </div>`;
+  const section = (title, items, extra, empty) => `<h2>${title} <small>${items.length}</small></h2>
+    ${items.length ? `<div class="grid">${items.map(x => card(x, extra(x))).join("")}</div>` : `<p class="note">${empty}</p>`}`;
+  el.innerHTML =
+    section("进行中", t.running, x => `已等 ${duration(Math.max(0, Math.round(now - x.created)))}`, "没有在等的。") +
+    section("等着念", t.report, x => `回复 ${clock(x.replied)} 到`, "没有。") +
+    section("念过了", t.done, x => x.replied ? `用了 ${duration(Math.max(0, Math.round(x.replied - x.created)))}` : "已念", "最近 24 小时还没有。") +
+    (t.timeout.length ? section("没等到回复", t.timeout, () => "超过等待时间（一天内晚到的回复照样念）", "") : "");
+}
+// G17: how a sentence goes, from the current config (core/gateway/flow.py)
+function renderFlow() {
+  const f = data.flow; if (!f) return;
+  const pill = (text, kind) => `<span class="pill ${kind}">${esc(text)}</span>`;
+  const steps = f.steps.map(s => `<div class="step"><b>${s.icon} ${esc(s.name)}</b><div class="v">${esc(s.value)}</div>
+    <div class="sub">${esc(s.note)}</div></div>`).join(`<div class="arrow">→</div>`);
+  const calls = f.calls.flatMap(c => c.names.length ? [pill(`${c.names.join("、")} → ${c.agent}`, "acc")] : [pill(`${c.agent}（没设呼名）`, "off")]);
+  const wakes = [...f.boards.map(([w, n]) => `${n}：说"${w || "唤醒词"}"`), ...(f.speaker.on ? [`小米音箱：说"${f.speaker.wake_words.join("、")}"，或者直接喊 AI 的名字`] : [])];
+  document.getElementById("flow").innerHTML = `
+    <h2>一句话怎么走</h2>
+    <div class="flow">${steps}</div>
+    <div class="branches">
+      <div class="card branch rule ${f.skills.length ? "" : "off"}"><h3>① 本机技能</h3><div class="sub">固定说法在这台 Mac 上直接办，不经过 AI；小米音箱不走这一层</div>
+        <div class="targets">${f.skills.length ? f.skills.map(s => pill(s.name, "ok")).join("") : pill("没开", "off")}</div></div>
+      <div class="card branch name"><h3>② 呼名</h3><div class="sub">句首"嗨 + 名字"直接交给那个 AI，之后这台设备都交给它</div>
+        <div class="targets">${calls.join("") || pill("没有 AI", "off")}</div></div>
+      <div class="card branch front ${f.agent ? "" : "off"}"><h3>③ 交给 AI</h3><div class="sub">前两层不接的都交给它；回复晚到时屏幕显示等待秒数，回复到了再念</div>
+        <div class="targets">${f.agent ? pill(f.agent, "acc") : pill("没设：交给上游对话模型", "off")}</div></div>
+    </div>
+    <h2>怎么跟它说话</h2>
+    <div class="grid">
+      <div class="card"><h3>唤醒</h3><div class="sub">${wakes.map(esc).join("<br>") || "还没有板子连上来"}</div></div>
+      ${f.skills.length ? `<div class="card"><h3>放歌</h3><div class="sub">"放周杰伦的晴天""下一首""大声点"，在这台 Mac 上放</div></div>` : ""}
+      <div class="card"><h3>派活</h3><div class="sub">唤醒后直接说任务${f.calls.some(c => c.names.length) ? `，或者"嗨 ${esc(f.calls.find(c => c.names.length).names[0])}，……"` : ""}；做完的在"转交任务"里能看到</div></div>
+      <div class="card"><h3>打断</h3><div class="sub">它说话时再喊一次唤醒词（板子也可以按键）；没念完的，问完新问题接着念完</div></div>
+    </div>`;
+}
+function renderStats() {
+  const online = data.boards.filter(b => b.online).length;
+  document.getElementById("s-online").textContent = `${online} / ${data.boards.length}`;
+  document.getElementById("s-total").textContent = data.totals.sentences;
+  document.getElementById("s-local").textContent = data.totals.sentences
+    ? Math.round(100 * data.totals.local / data.totals.sentences) + "%" : "—";
+  const last = data.recent.find(r => r.layer !== "wake" && r.first_audio != null);
+  document.getElementById("s-last").textContent = last ? last.first_audio + " 秒" : "—";
+  document.getElementById("foot-online").innerHTML = `<span class="dot ${online ? "" : "off"}"></span>${online} 块板子在线`;
+  document.getElementById("foot-up").textContent = `后端运行 ${duration(data.uptime)} · 端口 ${data.port}`;
+}
+function renderChips() {
+  document.getElementById("chips").innerHTML = [["all", "全部"], ...Object.entries(LAYERS)].map(([k, v]) =>
+    `<button data-f="${k}" aria-pressed="${k === filter}">${v}</button>`).join("");
+}
+document.getElementById("chips").addEventListener("click", e => {
+  const b = e.target.closest("[data-f]"); if (!b) return;
+  filter = b.dataset.f; renderChips(); renderLog();
+});
+// G23: the AI's answer under the sentence; all at once, or as far as the device has said it
+const REPLY_MODES = [["all", "一次性全部显示"], ["voice", "跟着语音一句句显示"]];
+function renderReplyMode() {
+  document.getElementById("reply-mode").innerHTML = `<span class="label">回复：</span>` + REPLY_MODES.map(([k, v]) =>
+    `<button data-m="${k}" aria-pressed="${k === replyMode}">${v}</button>`).join("");
+}
+document.getElementById("reply-mode").addEventListener("click", e => {
+  const b = e.target.closest("[data-m]"); if (!b) return;
+  replyMode = b.dataset.m;
+  try { localStorage.setItem("gw-reply-mode", replyMode); } catch (e) {}
+  renderReplyMode(); renderLog();
+});
+function replyHtml(r) {
+  const p = r.reply; if (!p) return "";
+  const who = `<span class="who">${esc(r.target || "AI")}</span>`;
+  if (p.state === "waiting") {
+    const late = Date.now() / 1000 - p.since > 600;
+    return `<div class="reply">${who}<span class="wait">${late ? "没等到回复" : "等回复…"}</span></div>`;
+  }
+  let text = p.text;
+  if (replyMode === "voice" && p.state !== "done") {
+    // Up to the end of the last sentence said, with the punctuation after it
+    const end = p.upto + (/^[，。；：！？、,.;:!?]/.test(text.slice(p.upto)) ? 1 : 0);
+    text = text.slice(0, end);
+  }
+  const tail = p.state === "speaking" ? (replyMode === "voice" ? " …" : "（正在念）")
+    : p.state === "interrupted" ? "（被打断，问完新问题接着念）" : "";
+  return `<div class="reply">${who}${esc(text)}<span class="wait">${tail}</span></div>`;
+}
+function renderLog() {
+  const rows = data.recent.filter(r => filter === "all" || r.layer === filter);
+  document.getElementById("log").innerHTML = rows.length ? rows.map(r => `
+    <tr>
+      <td class="nowrap">${clock(r.time)}</td><td class="nowrap">${esc(r.board || "—")}</td>
+      <td>${esc(r.text)}${r.raw ? `<div class="fix">识别原文：${esc(r.raw)}</div>` : ""}${replyHtml(r)}</td>
+      <td class="layer ${esc(r.layer)}">${esc(LAYERS[r.layer] || r.layer)}</td><td>${esc(r.target)}</td>
+      <td class="nowrap">${r.first_audio == null ? "—" : r.first_audio + " 秒" + (r.layer === "agent" ? "（回执）" : "")}</td>
+    </tr>`).join("") : `<tr><td colspan="6" class="empty">还没有${filter === "all" ? "" : "这一类的"}话。</td></tr>`;
+}
+function render() {
+  renderNav(); renderStats(); renderBoards(); renderModules(); renderLog(); renderTasks(); renderFlow(); renderLogin();
+  // Only a slider stops the redraw (it would jump back while being dragged); typed text is kept (keepTyping)
+  if (Date.now() > busyUntil && !document.querySelector("#devices input[type=range]:active, #music input[type=range]:active")) { renderDevices(); renderMusic(); }
+}
+
+async function refresh() {
+  try {
+    const response = await fetch("/gateway/api/status", { cache: "no-store" });
+    if (!response.ok) throw new Error(response.status);
+    data = await response.json(); fetchedAt = Date.now();
+    document.getElementById("banner").hidden = true;
+    render();
+  } catch (e) {
+    document.getElementById("banner").hidden = false;
+  }
+}
+
+renderNav(); renderChips(); renderReplyMode();
+let start = "overview";
+try { start = localStorage.getItem("gw-page") || start; } catch (e) {}
+show(PAGES.some(p => p[0] === start) ? start : "overview");
+// Every 3 s; every second while an answer is being said, so "跟着语音" keeps up
+(async function poll() {
+  await refresh();
+  const speaking = data && (data.recent.some(r => r.reply && r.reply.state === "speaking")
+    || (data.tasks && data.tasks.running.length) || (data.speaker_flash && data.speaker_flash.job.state === "running"));
+  setTimeout(poll, speaking ? 1000 : 3000);
+})();
+setInterval(() => { if (data) renderBoards(); }, 1000);
+</script>
+</body>
+</html>

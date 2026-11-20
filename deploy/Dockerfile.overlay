@@ -1,0 +1,5 @@
+# Reproduce the source overlays on top of the audited OH2P runtime image.
+ARG BASE_IMAGE=oh2p-aura-gateway:barge-in-pcm32
+FROM ${BASE_IMAGE}
+COPY overlays/xiaozhi-server/ /zongzhu-repo/xiaozhi-esp32-server/main/xiaozhi-server/
+COPY overlays/speaker-audio/ /opt/speaker-audio/
