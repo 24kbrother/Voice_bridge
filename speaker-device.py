@@ -331,7 +331,7 @@ class SpeakerDevice:
         self.barged_in = False
         if re.fullmatch(
             r"(?:(?:好的?|嗯|嘿|不用了)[，,、\s]*)?"
-            r"(?:请)?(?:你?退下|结束对话|不需要你了|没你事了|你休息吧|你不用管了)[吧啊呀]?",
+            r"(?:请)?(?:你?退下|结束对话|不需要你了|没你(?:什么)?事了(?:[，,、\s]*你?退下)?|你休息吧|你不用管了)[吧啊呀]?",
             text,
         ) or (initial and text == "没什么"):
             await self.end_conversation(generation)

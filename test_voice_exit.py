@@ -72,7 +72,7 @@ class VoiceExitTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(device.state, "listening")
 
     async def test_exact_local_exit_and_next_wake(self):
-        for text in ("好的退下", "嘿，退下", "没你事了", "你退下吧", "不用了，退下", "你休息吧", "。你不用管了啊！"):
+        for text in ("好的退下", "嘿，退下", "没你事了", "没你什么事了退下", "没你什么事了，你退下吧", "你退下吧", "不用了，退下", "你休息吧", "。你不用管了啊！"):
             with self.subTest(text=text):
                 generation = await self.device.wake_conversation()
                 socket = self.connect_fake()
@@ -83,7 +83,7 @@ class VoiceExitTest(unittest.IsolatedAsyncioTestCase):
         device = self.device
         generation = await device.wake_conversation()
         self.connect_fake()
-        for text in ("不要退下", "他说你退下吧", "不用了", "晚安", "晚安以后关灯", "别说话了，回待机"):
+        for text in ("不要退下", "没你什么事了，不要退下", "他说没你什么事了退下", "没你什么事了退下再关灯", "他说你退下吧", "不用了", "晚安", "晚安以后关灯", "别说话了，回待机"):
             self.assertFalse(await device._local_intent(text, generation))
         device.barged_in = True
         self.assertTrue(await device._local_intent("别说话了。", generation))
