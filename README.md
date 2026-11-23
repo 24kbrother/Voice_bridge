@@ -1,88 +1,51 @@
 # 悟空语音 · Voice_bridge
 
-由 OH2P 衍生的 Aura Grid Pro 语音网关。当前目录记录 10.0.0.7 的源码基线及悟空语音覆盖层。
+由 OH2P 衍生的 Aura Grid Pro 语音网关。当前目录记录源码基线、悟空语音覆盖层及一键部署脚本。
 
-- `upstream/` 是服务器源码快照。小智后端许可证保存在原路径。
+- `upstream/` 是服务器源码快照（只读保留，小智后端许可证见原路径）。
 - `overlays/xiaozhi-server/` 按镜像内的相对路径保存所有已识别的生效代码覆盖。
 - `overlays/speaker-audio/` 保存与运行中提示音校验值一致的资源。
-- 根目录原 OH2P 文件和 Git 历史来自本地提交 `5a4894f`。这些文件用于追溯和运行原有测试。
-- `deploy/Dockerfile.overlay` 将生效覆盖应用到指定 OH2P 基础镜像。
+- `deploy/` 保存可复现源码构建（`Dockerfile`、`build.sh`）、两套 Compose 模板以及一键安装/更新脚本（`INSTALL_VOICE.sh`、`UPDATE_VOICE.sh`）。
 
-详见 [同步和重建说明](docs/BASELINE.md)。
+详见 [同步和重建说明](docs/BASELINE.md) 与 [工作室刷机 SOP](docs/工作室刷机SOP.md)。
 
-## 首次配置指南
+## 首次配置指南（一键部署，推荐）
 
-以下以测试机 `10.0.0.7` 为例。主机上已准备好 `/opt/voice-bridge` 的测试环境可以直接从第 2 步开始。
+> **架构要求**：首发仅支持 **Linux `x86_64`（`amd64`）**（含软路由 / 迷你主机 / PVE 虚拟机 / x86 NAS）。ARM 设备用户请将悟空语音部署在局域网内的 x86_64 主机上，再通过 HTTPS 地址与 AG Pro 配对。
 
-### 1. 准备安装目录
+### 1. 一键安装悟空语音
 
-把 [Compose 配置](deploy/compose.voice-bridge.yaml) 放到服务器安装目录，并保存为 `compose.yaml`。在同目录创建 `.env`，填写已经构建或拉取到该服务器的镜像、服务器局域网 IP 和证书目录。
-
-```dotenv
-VOICE_BRIDGE_IMAGE=voice-bridge:data-path-test-20261121
-VOICE_LAN_IP=10.0.0.7
-VOICE_TLS_DIR=/path/to/tls
-VOICE_PRO_NETWORK=aura-grid-pro_aura-pro-internal
-```
-
-证书目录需要 `server.crt`、`server.key` 和用于验证 AG Pro 的 `ca.crt`。管理页证书需要覆盖访问时使用的域名或 IP。使用私有 CA 时，先在管理电脑上信任签发管理页证书的 CA。Compose 使用 `VOICE_PRO_NETWORK` 指定的已有 Docker 网络。
-
-如果现有音箱要沿用同一个 WebSocket 地址，在执行 setup 前，把当前音箱使用的设备令牌文件放到 `state/private/open-xiaoai-token.txt`。也可以提前把模型放进 `state/models/`，跳过已有模型的下载。
-
-### 2. 初始化并启动悟空语音
-
-在服务器终端进入 Compose 安装目录。
+在目标 `x86_64` Linux 主机终端执行：
 
 ```bash
-cd /opt/voice-bridge
-docker compose run --rm voice-bridge setup --ip 10.0.0.7
-docker compose up -d --pull never
-docker compose ps
+bash deploy/INSTALL_VOICE.sh
 ```
 
-setup 会初始化配置并下载缺少的模型。页面使用 HTTPS 端口 `19443`，音箱使用 WebSocket 端口 `4399`。首次设置管理口令前，页面可查看状态，设备设置受保护。
+脚本会自动完成以下工作（无需手工创建 `.env`、证书或进入容器终端）：
 
-#### 管理页端口与访问范围
+1. **环境与网卡探测**：检查 Docker / Compose 与架构，过滤虚拟网桥并引导选择音箱访问本机使用的局域网 IP，检查 `4399` / `19443` 端口占用。
+2. **AG Pro 网络自动适配**：若同机存在 Bridge 模式的 `aura-grid-pro` 容器，自动选用加入其内部网络的 Compose 模板；若为 Host 模式或异机部署，自动选用独立桥接模板。
+3. **证书自动准备**：自动为 `19443` 管理页生成自签名 HTTPS 证书（SAN 含局域网 IP）；若同机存在 AG Pro，自动尝试复制其 `ca.crt`（未找到则设为可选，不阻塞启动）。
+4. **模型校验与启动**：初始化运行目录、校验并下载 X-ASR 与 KWS 模型，启动容器并等待 `8443` 就绪。
+5. **输出一次性设置码**：安装结束时直接在终端打印 **10 分钟有效的一次性设置码**（不写日志）。
 
-`19443` 是测试机选择的宿主机 HTTPS 端口，可换成其他空闲端口。修改 Compose 的 `ports` 映射左侧，保留容器侧的 `8443`。`18003` 是测试期间保留的 HTTP 状态页，可直接移除此映射。
+### 2. 设置管理口令并接入音箱
 
-旧网关在这台测试机只对局域网发布了音箱的 WebSocket 端口。常规部署也建议只把音箱需要的 `4399` 绑定到局域网地址，管理入口按需开放。首次设置或改配置时，可把 HTTPS 管理端口临时绑定到宿主机回环地址（例如 `127.0.0.1:19443:8443`），通过 SSH 端口转发访问。浏览器使用的域名或 IP 必须与证书匹配。管理完成后可以移除管理页的宿主机端口映射，音箱连接和网关调用 AG 不受影响。需要保留 ESP32 OTA 的部署应另行保留其 HTTP 路径；容器的 HTTP 状态接口也可能返回设备和最近对话信息。
+1. 浏览器打开脚本输出的 HTTPS 管理页地址（如 `https://<局域网IP>:19443/gateway`），自签证书提示时选择继续访问。
+2. 进入「设备 → 管理口令」，粘贴终端打印的一次性设置码并设置新口令（12–128 位）。
+3. 登录后在「设备 → 接入小米音箱 Pro」填入已刷 `boot0` 的音箱 IP、随机 `root` 密码，点击「装到音箱上」，约 **20–30 秒**后音箱上线（**请在路由器中为宿主机与音箱配置 DHCP 静态绑定**）。
+4. 若需要免唤醒续听，在「设备 → 小米音箱 · 连续对话」开启即可，无需重启容器。
 
-测试机的 AG 配对入口是 `https://10.0.0.7:18443`。安装者可使用已有可信的 AG HTTPS 地址。若要让 AG 的 `8125` 成为统一的 HTTPS 入口，先确认仍使用 `http://…:8125` 的网页、App 和旧网关调用，再安排迁移。
+### 3. 配对 Aura Grid Pro
 
-### 3. 获取一次性设置码
+1. 用管理员账号打开 AG Pro HTTPS 管理页，在「家庭成员管理 → 语音网关授权」选择一个已启用的普通成员，生成一次性配对码。
+2. 回到悟空语音「设备 → Aura Grid Pro 接入」，填入 AG 的 HTTPS 地址。若未预先挂载 `ca.crt`，可先点击「拉取 AG 证书指纹」核对 SHA-256 指纹并点击「确认信任此证书指纹」。
+3. 填入配对码并点击「配对音箱」，显示「已绑定」后唤醒音箱即可使用。
 
-容器启动后，在**服务器终端**执行：
+## 日常更新与口令管理
 
-```bash
-docker exec voice-bridge python3 -m core.gateway.admin_password issue-setup
-```
+- **日常无损更新**：在安装目录执行 `./UPDATE_VOICE.sh`（或指定版本镜像 `./UPDATE_VOICE.sh <image:tag>`），脚本会自动对 `state/private/` 做时间戳备份，保留全部配置、模型、管理口令与 AG 授权。
+- **修改口令**：登录 HTTPS 管理页，在「设备 → 管理口令」输入当前口令和新口令即可。
+- **忘记口令**：在服务器终端执行 `docker exec -it voice-bridge python3 -m core.gateway.admin_password set`。
 
-命令会在当前终端显示一次性设置码，有效期 **10 分钟**。它不会写进容器日志。过期后重新执行同一条命令即可，新码会替换旧码。
-
-打开 [悟空语音 HTTPS 管理页](https://10.0.0.7:19443/gateway)，进入「设备 → 管理口令」：
-
-1. 粘贴一次性设置码。
-2. 填写两次你自己选择的新口令，长度为 12–128 个字符。
-3. 点击「保存口令」。设置码立即失效，此后使用新口令登录。
-
-如果旧 HTTP 页 `18003` 显示 HTTPS 提示，切换到 `19443` 再操作。
-
-### 4. 配对 Aura Grid Pro
-
-这里用的是 **AG Pro 配对码**，由 AG Pro 管理员生成。上一步的**悟空语音设置码**仅用于设置管理口令。
-
-1. 确认悟空语音的「设备」页只显示一台待绑定的音箱在线。新安装已选用 `aura` 对话模块。
-2. 用管理员账号打开 [AG Pro HTTPS 管理页](https://10.0.0.7:18443)。在「家庭成员管理 → 语音网关授权」选择一个已启用的普通成员，生成一次性配对码。
-3. 回到悟空语音的「设备 → Aura Grid Pro 接入」，填入 AG 的 HTTPS 地址（测试机为 `https://10.0.0.7:18443`）和配对码，点击「配对音箱」。
-4. 页面显示「已绑定」后，核对当前唤醒词，重新唤醒音箱并说一句普通请求，确认 AG 能通过音箱回复。需要免唤醒续听时，在「设备 → 小米音箱 · 连续对话」点击开启。全新安装默认关闭，修改后无需重启。
-
-对于通过 DHCP 获取地址的音箱，可以在路由器上保留其 IP，或在单音箱配置中用 `gateway.xiaoai.device_id` 固定设备标识。AG 管理员可在授权列表撤销绑定，网关也可在接入区检查连接和解除绑定。
-
-## 日常口令管理与持久化
-
-- 改口令时，登录 HTTPS 管理页，在「设备 → 管理口令」输入当前口令和新口令。保存后立即生效，其他浏览器需要重新登录。
-- 忘记口令时，在服务器执行 `docker exec -it voice-bridge python3 -m core.gateway.admin_password set`，按终端提示输入两次新口令。
-- Compose 将宿主机的 `state/` 挂载到容器的 `/data/voice-bridge`。重建容器时沿用这份挂载，即可保留配置、模型、管理口令和 AG 授权。口令验证信息与 AG 授权分别存放在 `private/gateway-admin.json` 和 `private/ag-voice-authorization.json`。
-
-本轮变更、踩坑和后续验收见 [2026-11-21 开发与实机验收记录](docs/2026-11-21-voice-ag-handoff.md)。
+历史开发记录与踩坑见 [2026-11-21 交接](docs/2026-11-21-voice-ag-handoff.md) 与 [2026-11-23 部署改造交接](docs/2026-11-23-install-handoff.md)。

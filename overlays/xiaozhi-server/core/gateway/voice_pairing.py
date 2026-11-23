@@ -1,7 +1,9 @@
 """Persist a voice-device authorization and renew short-lived AG access in memory."""
+import hashlib
 import json
 import os
 import re
+import socket
 import ssl
 import tempfile
 import threading
@@ -13,6 +15,7 @@ from urllib.parse import urlsplit
 import httpx
 
 PATH = Path("/data/voice-bridge/private/ag-voice-authorization.json")
+TRUSTED_CERT_PATH = Path("/data/voice-bridge/private/ag-trusted-cert.pem")
 _lock = threading.RLock()
 _cached = None
 _state = "unpaired"
@@ -44,7 +47,58 @@ def _save(data):
 
 def tls_verification():
     ca_file = os.environ.get("VOICE_AG_CA_FILE")
-    return ssl.create_default_context(cafile=ca_file) if ca_file else True
+    if ca_file and Path(ca_file).is_file():
+        return ssl.create_default_context(cafile=ca_file)
+    if TRUSTED_CERT_PATH.is_file():
+        return ssl.create_default_context(cafile=str(TRUSTED_CERT_PATH))
+    return True
+
+
+def _fetch_peer_cert(origin: str) -> dict:
+    origin = _origin(origin)
+    parsed = urlsplit(origin)
+    host = parsed.hostname
+    port = parsed.port or 443
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        with socket.create_connection((host, port), timeout=6) as sock:
+            with ctx.wrap_socket(sock, server_hostname=host) as ssock:
+                der = ssock.getpeercert(binary_form=True)
+    except (OSError, ssl.SSLError):
+        raise PairingError("无法连接 AG Pro 获取证书，请检查地址和网络。") from None
+    if not der:
+        raise PairingError("AG Pro 未返回有效证书。")
+    digest = hashlib.sha256(der).digest()
+    fingerprint = ":".join(f"{b:02X}" for b in digest)
+    pem = ssl.DER_cert_to_PEM_cert(der)
+    return {"origin": origin, "fingerprint": fingerprint, "pem": pem}
+
+
+def probe_cert(origin: str) -> dict:
+    info = _fetch_peer_cert(origin)
+    return {"origin": info["origin"], "fingerprint": info["fingerprint"]}
+
+
+def trust_cert(origin: str, fingerprint: str) -> dict:
+    if not isinstance(fingerprint, str) or not fingerprint.strip():
+        raise PairingError("缺少待确认的证书指纹。")
+    info = _fetch_peer_cert(origin)
+    if info["fingerprint"].upper() != fingerprint.strip().upper():
+        raise PairingError("AG Pro 证书指纹与当前展示不一致，请重新拉取确认。")
+    TRUSTED_CERT_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=TRUSTED_CERT_PATH.parent, delete=False, encoding="utf-8") as handle:
+        temporary = handle.name
+        try:
+            handle.write(info["pem"])
+            handle.flush()
+            os.fsync(handle.fileno())
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, TRUSTED_CERT_PATH)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+    return {"origin": info["origin"], "fingerprint": info["fingerprint"], "trusted": True}
 
 
 def _post(origin, action, *, token=None, body=None):

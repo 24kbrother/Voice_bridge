@@ -77,6 +77,12 @@ class GatewayPageHandler:
 
         try:
             action = body.get("action")
+            if action == "probe-cert":
+                cert_info = await asyncio.to_thread(voice_pairing.probe_cert, body.get("origin"))
+                return reply(cert_info)
+            if action == "trust-cert":
+                trusted_info = await asyncio.to_thread(voice_pairing.trust_cert, body.get("origin"), body.get("fingerprint"))
+                return reply(trusted_info)
             if action == "pair":
                 selected = (self.config.get("selected_module") or {}).get("LLM")
                 llm = (self.config.get("LLM") or {}).get(selected) or {}

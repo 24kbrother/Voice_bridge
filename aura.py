@@ -9,7 +9,7 @@ from collections.abc import Callable
 import httpx
 from core.providers.llm.base import LLMProviderBase
 
-SUCCESS_EARCON = "米洛操作成功提示音"
+SUCCESS_EARCON = "播放操作成功提示音"
 
 
 @dataclass

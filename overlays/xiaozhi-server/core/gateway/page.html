@@ -186,7 +186,16 @@ section[hidden] { display: none; }
         <form id="ag-form" class="form" autocomplete="off" hidden>
           <label>AG Pro 地址<input id="ag-origin" type="url" placeholder="https://ag.example.com" required></label>
           <label>一次性配对码<input id="ag-code" type="password" maxlength="32" required></label>
-          <div><button class="btn" type="submit">配对音箱</button></div>
+          <div class="btns">
+            <button class="btn" type="submit">配对音箱</button>
+            <button class="btn" id="ag-probe-cert" type="button">拉取 AG 证书指纹</button>
+          </div>
+          <div id="ag-cert-box" class="note" hidden>
+            <div>AG Pro 证书 SHA-256 指纹：<code id="ag-cert-fp"></code></div>
+            <div class="btns" style="margin-top:8px">
+              <button class="btn" id="ag-trust-cert" type="button">确认信任此证书指纹</button>
+            </div>
+          </div>
         </form>
         <div id="ag-controls" class="btns" hidden>
           <button class="btn" id="ag-verify" type="button">检查连接</button>
@@ -404,6 +413,37 @@ document.getElementById("ag-form").addEventListener("submit", event => {
   const value = code.value.trim();
   code.value = "";
   agRequest("pair", {origin: document.getElementById("ag-origin").value, code: value});
+});
+let agProbedCert = null;
+document.getElementById("ag-probe-cert").addEventListener("click", async () => {
+  if (location.protocol !== "https:" || !data?.password || !token) {
+    toast("请通过 HTTPS 打开管理页并输入管理口令。", true);
+    return;
+  }
+  const origin = document.getElementById("ag-origin").value.trim();
+  if (!origin) return toast("请先填写 AG Pro 的 HTTPS 地址。", true);
+  try {
+    const res = await post("/gateway/api/ag-pairing", {action: "probe-cert", origin});
+    agProbedCert = res;
+    document.getElementById("ag-cert-fp").textContent = res.fingerprint || "";
+    document.getElementById("ag-cert-box").hidden = false;
+  } catch (error) {
+    toast(error.message, true);
+  }
+});
+document.getElementById("ag-trust-cert").addEventListener("click", async () => {
+  if (!agProbedCert?.origin || !agProbedCert?.fingerprint) return;
+  try {
+    await post("/gateway/api/ag-pairing", {
+      action: "trust-cert",
+      origin: agProbedCert.origin,
+      fingerprint: agProbedCert.fingerprint,
+    });
+    document.getElementById("ag-cert-box").hidden = true;
+    toast("已保存信任的 AG Pro 证书指纹，请继续点击「配对音箱」。");
+  } catch (error) {
+    toast(error.message, true);
+  }
 });
 document.getElementById("ag-verify").addEventListener("click", () => agRequest("verify"));
 document.getElementById("ag-unlink").addEventListener("click", () => {
@@ -725,7 +765,8 @@ function speakerSetupCard() {
   const outcome = j.state === "running" ? `<p class="note">正在给 ${esc(j.host)} 装……</p>`
     : j.state === "error" ? `<p class="note"><b style="color:var(--bad)">${esc(j.host)} 没装成：${esc(j.error)}</b></p>`
     : j.state === "done" ? `<p class="note"><b>${esc(j.host)} 装好了</b>：${esc(r.model)} · 系统 ${esc(r.rom)} · ${esc(r.boot || "—")}。
-      ${r.restarted ? "Client 已重启，几秒后重新连上后端。" : "开机脚本已启动，约 20 秒后连上后端，音箱会“嘀”一声。"}
+      ${r.restarted ? "Client 已重启，约 20–30 秒后重新连上后端。" : "开机脚本已启动，约 20–30 秒后连上后端，音箱会“嘀”一声。"}
+      若超过 30 秒仍未上线，请排查：1) 宿主机后端地址 IP 是否正确；2) 防火墙是否放行 4399 端口；3) 音箱 token 是否与网关一致。
       ${r.disabled ? `<b style="color:var(--warn)">音箱上的悟空语音客户端已暂停（有 /data/open-xiaoai/disabled），它不会连后端。</b>` : ""}</p>` : "";
   return `<div class="card device"><h3>接入小米音箱 Pro</h3>
     <div class="sub">给刷好补丁固件的小米智能音箱 Pro（OH2P）装上 Client，让它连这台后端</div>
@@ -746,7 +787,7 @@ function speakerSetupCard() {
     <p class="note">先在上面「给小米音箱刷补丁固件」里刷好（或照 zongzhu-speaker/README.md 用脚本刷；会开 SSH，设 root 密码）。这里做的和 install_client.sh 一样：
       只认 OH2P，写入 Client、后端地址、token 和开机脚本，核对后启动；装过的再装一次就是更新。root 密码只用这一次，不保存；
       它经这个页面发给后端时没有加密，只在自己家的局域网里用。后端地址是自动算的${s.docker ? "（Docker 里用配置里的 IP）" : ""}，不对就改；
-      电脑的 IP 会写进音箱，要在路由器上给电脑固定 IP。第一次连会记下音箱的 SSH 指纹，以后指纹变了就不连：
+      电脑的 IP 会写进音箱，<b>宿主机与音箱 IP 请在路由器中固定（DHCP 静态绑定）</b>。第一次连会记下音箱的 SSH 指纹，以后指纹变了就不连：
       音箱重新刷过机才点「忘记旧指纹」，没刷过机却变了，可能连到了别的设备。</p>
   </div>`;
 }
