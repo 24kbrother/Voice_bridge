@@ -44,7 +44,7 @@
 
 ---
 
-## 三、P0-4 模型清单与 `auragrid.cn` 上传命令（仅准备，未执行）
+## 三、P0-4 模型清单与 `auragrid.cn` 国内加速源（已上传并校验通过）
 
 ### 1. X-ASR 语音识别模型（`sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03`，总计约 168 MB）
 

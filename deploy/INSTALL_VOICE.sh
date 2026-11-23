@@ -40,10 +40,10 @@ ask_user() {
     printf "%s\n" "${val:-$default_val}"
 }
 
-DEFAULT_IMAGE="${VOICE_BRIDGE_IMAGE:-voice-bridge:v0.1.0-beta1}"
+DEFAULT_IMAGE="${VOICE_BRIDGE_IMAGE:-crpi-z60uur6y0xgl3fgs.cn-chengdu.personal.cr.aliyuncs.com/aura-grid/voice-bridge:v0.1.0-beta2}"
 DEFAULT_INSTALL_DIR="${VOICE_INSTALL_DIR:-/opt/voice-bridge}"
 DEFAULT_HTTPS_PORT="${VOICE_HTTPS_PORT:-19443}"
-DEFAULT_MODEL_BASE_URL="${VOICE_MODEL_BASE_URL:-}"
+DEFAULT_MODEL_BASE_URL="${VOICE_MODEL_BASE_URL:-https://auragrid.cn/download/voice-models}"
 
 print_msg "${BLUE}==============================================================${NC}"
 print_msg "${GREEN}          悟空语音（Voice_bridge）一键部署与升级向导          ${NC}"
