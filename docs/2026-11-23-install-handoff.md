@@ -92,7 +92,10 @@ curl -sI https://auragrid.cn/download/voice-models/sherpa-onnx-kws-open-xiaoai/e
 1. **`upstream/` 快照缺少运行必需文件**：缺少 `client/bin/client`、`examples/backend.config.yaml`、`config.yaml` 与 `models/snakers4_silero-vad/src/silero_vad/data/silero_vad.onnx`。已通过 `deploy/build.sh` 从 `AI_Speaker/zongzhu-bot` 暂存引入，保持 `upstream/` 只读不动。
 2. **`curl | bash` 管道 stdin 被吞**：`docker compose run` 默认读取 stdin 导致后续脚本被截断，已通过 `-T` 与 `</dev/null` 彻底解决。
 3. **局域网 IP 探测混入 Docker 网桥**：已过滤 `docker*` / `br-*` / `veth*` 等虚拟网卡。
-4. **待办**：
-   - 批准并执行 P0-2 私有仓库推送与 P0-4 模型上传 `auragrid.cn`；
-   - 提供一台 ARM64 设备完成 P0-3 唤醒延迟与 ASR 实时率实测（或维持仅支持 `x86_64`）；
-   - 进入第二轮（P2：Docker 内音箱接入核查与 overlay 改动）。
+4. **最新实机与云端状态（2026-11-24 收口）**：
+   - **P0-4 模型已上线 `auragrid.cn`**：10 个 X-ASR / KWS 模型文件已同步至蓝队云 `/www/aura-grid-web/download/voice-models/`，SHA-256 与外网 `HTTP 200` 校验通过；`INSTALL_VOICE.sh` 已默认指向 `https://auragrid.cn/download/voice-models` 与 ACR `v0.1.0-beta2` 镜像。
+   - **测试机 `10.0.0.7` 实机验证通过**：前置备份 `/opt/voice-bridge/state.bak_20261123_234020` 后，已拉取并运行 `voice-bridge:v0.1.0-beta2`（包含 `libspeexdsp1` 修复）；`10.0.0.68` 音箱稳定长连接，SpeexDSP 回声消除与 Silero 人声检测正常工作，`19443` HTTPS 页面包含全部 P2 改动。
+   - **Git 归档**：本地与远端 `origin/feature/rbac-oh2p` 已同步提交。
+5. **待办**：
+   - 提供一台 ARM64 设备完成 P0-3 唤醒延迟与 ASR 实时率实测（或维持首发仅支持 `x86_64`）；
+   - 在 `Aura-Grid-Pro` 仓库完成 P0-5（AG Pro 语音配对回归与正式版多架构打包发布），全链路验证后再评估 `8125` 端口升级 HTTPS。
