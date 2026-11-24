@@ -137,6 +137,35 @@ class VoiceExitTest(unittest.IsolatedAsyncioTestCase):
             await device.end_task
             await self.check_ended(socket, generation)
 
+    async def test_wake_reuses_conversation_id_within_resume_window_and_rotates_after(self):
+        now = [1000.0]
+        self.device.clock = lambda: now[0]
+
+        gen1 = await self.device.wake_conversation()
+        cid1 = self.device.conversation_id
+        self.assertTrue(cid1)
+
+        # 15 秒后误触发唤醒或待机后重新唤醒 -> 复用 conversation_id，同时递增 generation
+        now[0] += 15.0
+        gen2 = await self.device.wake_conversation()
+        self.assertGreater(gen2, gen1)
+        self.assertEqual(self.device.conversation_id, cid1)
+
+        # 超过 90 秒窗口后再唤醒 -> 轮换全新 conversation_id
+        now[0] += overlay.CONVERSATION_RESUME_TTL + 1.0
+        gen3 = await self.device.wake_conversation()
+        self.assertGreater(gen3, gen2)
+        self.assertNotEqual(self.device.conversation_id, cid1)
+
+        # 主动结束对话后，即使 1 秒内再次唤醒也必须换新 conversation_id
+        cid3 = self.device.conversation_id
+        await self.device.end_conversation(gen3)
+        self.assertIsNone(self.device.conversation_id)
+        now[0] += 1.0
+        await self.device.wake_conversation()
+        self.assertTrue(self.device.conversation_id)
+        self.assertNotEqual(self.device.conversation_id, cid3)
+
 
 if __name__ == "__main__":
     unittest.main()

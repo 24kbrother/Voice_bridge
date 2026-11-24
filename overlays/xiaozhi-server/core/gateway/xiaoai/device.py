@@ -36,6 +36,7 @@ FRAME_MS = 60
 FRAME_BYTES = MIC_RATE * FRAME_MS // 1000 * 2
 LISTEN_TIMEOUT = 10        # 唤醒后这么久没认出一句话就回 idle
 THINK_TIMEOUT = 20         # 认出一句话以后这么久后端还没开始说就回 idle（Bot 晚到的回答之后照样放）
+CONVERSATION_RESUME_TTL = 90  # 自然待机或对话中误唤醒，在此秒数内复用原 conversation_id 以保留短时上下文与纠错
 # 开始听：等音箱真的放完（录音的 ch3 静下来）再过这么久才把麦克风发给后端。2026-11-02 录音：
 # "在"发出后约 0.4 秒才从音箱出来，放完后房间回声还拖 0.3–0.5 秒；按"在"的长度估时间开始听，
 # 后端把"在"、回声、被打断还没放完的回答当成了你说的话（认出"在""嗯""回复后会显示"）。
@@ -182,6 +183,7 @@ class SpeakerDevice:
         self.state = "idle"
         self.generation = 0
         self.conversation_id = None
+        self.conversation_active_at = 0.0
         self.closing = False
         self.first_utterance = True
         self.remove_voice_binding = None
@@ -345,6 +347,7 @@ class SpeakerDevice:
         closing_generation = self.generation
         self.closing = True
         self.conversation_id = None
+        self.conversation_active_at = 0.0
         self.state = "closing"
         self.interrupt_audio.clear()
         self.player.clear()
@@ -379,7 +382,10 @@ class SpeakerDevice:
         was_closing = self.closing
         self.generation += 1
         generation = self.generation
-        self.conversation_id = str(uuid.uuid4())
+        now = self.clock()
+        if not self.conversation_id or now - self.conversation_active_at > CONVERSATION_RESUME_TTL:
+            self.conversation_id = str(uuid.uuid4())
+        self.conversation_active_at = now
         self.first_utterance = True
         self.closing = False
         self.interrupt_audio.clear()
@@ -532,6 +538,7 @@ class SpeakerDevice:
             self.hello.set()
         elif kind == "stt":
             self.output_blocked = False
+            self.conversation_active_at = self.clock()
             self.note(f"后端认出：{data.get('text')}")
             if self.state == "listening":
                 self.state = "thinking"
@@ -557,6 +564,7 @@ class SpeakerDevice:
             now = self.clock()
             if self.state == "speaking" and self.tts_done and not self.player.busy():
                 self.state = "idle"
+                self.conversation_active_at = now
                 if self.handler is not None and getattr(self.handler, "gateway_listen_again", False):
                     # 只叫了名字（"我在。"）：接着听问题，不待机
                     self.handler.gateway_listen_again = False
