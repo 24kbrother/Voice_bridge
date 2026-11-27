@@ -183,11 +183,12 @@ section[hidden] { display: none; }
       <div class="card device" id="ag-pairing">
         <h3>Aura Grid Pro 接入</h3>
         <p class="sub" id="ag-state" aria-live="polite"></p>
+        <label id="ag-device-row" hidden>语音设备<select id="ag-device"></select></label>
         <form id="ag-form" class="form" autocomplete="off" hidden>
           <label>AG Pro 地址<input id="ag-origin" type="url" placeholder="https://ag.example.com" required></label>
           <label>一次性配对码<input id="ag-code" type="password" maxlength="32" required></label>
           <div class="btns">
-            <button class="btn" type="submit">配对音箱</button>
+            <button class="btn" type="submit">配对设备</button>
             <button class="btn" id="ag-probe-cert" type="button">拉取 AG 证书指纹</button>
           </div>
           <div id="ag-cert-box" class="note" hidden>
@@ -357,31 +358,49 @@ async function act(action, device, value, ask, slider) {
   try { toast((await post("/gateway/api/control", { action, device, value })).message); busyUntil = 0; refresh(); }
   catch (e) { if (s) { s.play = before; renderDevices(); } toast(e.message, true); }
 }
-let agPairing = null, agBusy = false, agLoadingDetails = false;
+let agDevices = [], agBusy = false, agLoading = false;
+const agDevice = document.getElementById("ag-device");
 const agStates = {
-  unpaired: "尚未配对。请先在 AG Pro 生成音箱专用成员的配对码。",
+  unpaired: "尚未配对。请先在 AG Pro 生成一次性配对码。",
   unchecked: "已保存授权，等待网关验证。",
-  connected: "已绑定。下次唤醒时使用专用成员。",
+  connected: "已绑定。下次唤醒时使用所选成员的权限。",
   unavailable: "暂时无法连接 AG Pro。",
   revoked: "授权已失效。解除绑定后可重新配对。",
 };
+function setAgDevices(devices) {
+  const selected = agDevice.value;
+  agDevices = devices;
+  agDevice.replaceChildren(new Option("请选择语音设备", ""), ...devices.map(device => new Option(
+    `${device.label} · ${device.id}${device.online ? "" : "（离线）"}`, device.id
+  )));
+  agDevice.value = devices.some(device => device.id === selected) ? selected : "";
+  renderAgPairing();
+}
 function renderAgPairing() {
   const secure = location.protocol === "https:";
   const allowed = secure && Boolean(data?.password && token);
-  const state = data?.ag_pairing || "unpaired";
-  const needsDetails = allowed && !agPairing && state !== "unpaired";
-  const name = allowed && agPairing?.memberName ? ` 当前成员：${agPairing.memberName}` : "";
+  const device = allowed && agDevices.find(item => item.id === agDevice.value);
+  const name = device?.memberName ? ` 当前成员：${device.memberName}` : "";
   document.getElementById("ag-state").textContent = !secure ? "请通过 HTTPS 打开管理页后配对。"
     : !data?.password ? "请先在网关上启用管理口令。" : !token ? "请先输入管理口令。"
-    : (agStates[state] || agStates.unchecked) + name;
-  document.getElementById("ag-form").hidden = !(allowed && state === "unpaired");
-  document.getElementById("ag-controls").hidden = !(allowed && state !== "unpaired");
-  if (needsDetails && !agBusy && !agLoadingDetails) {
-    agLoadingDetails = true;
-    post("/gateway/api/ag-pairing", {action: "status"})
-      .then(result => { agPairing = result; renderAgPairing(); })
-      .catch(() => {})
-      .finally(() => { agLoadingDetails = false; });
+    : !device ? (agDevices.length ? "请选择要配对或管理的设备。" : "请唤醒要添加的设备，等待它出现在列表中。")
+    : (agStates[device.state] || agStates.unchecked) + name;
+  document.getElementById("ag-device-row").hidden = !allowed;
+  agDevice.disabled = agBusy || !agDevices.length;
+  document.getElementById("ag-form").hidden = !(device && device.state === "unpaired" && device.pairable);
+  document.getElementById("ag-controls").hidden = !(device && device.state !== "unpaired");
+}
+agDevice.addEventListener("change", renderAgPairing);
+async function refreshAgDevices() {
+  if (location.protocol !== "https:" || !data?.password || !token || agBusy || agLoading) return;
+  agLoading = true;
+  try {
+    const result = await post("/gateway/api/ag-pairing", {action: "status"});
+    if (!agBusy) setAgDevices(result.devices);
+  } catch {
+    renderAgPairing();
+  } finally {
+    agLoading = false;
   }
 }
 async function agRequest(action, fields = {}) {
@@ -389,20 +408,22 @@ async function agRequest(action, fields = {}) {
     toast("请通过 HTTPS 打开管理页并输入管理口令。", true);
     return;
   }
-  if (agBusy) return;
+  if (agBusy || !agDevice.value) return;
   agBusy = true;
+  agDevice.disabled = true;
   const buttons = document.querySelectorAll("#ag-pairing button");
   buttons.forEach(button => button.disabled = true);
   try {
-    agPairing = await post("/gateway/api/ag-pairing", {action, ...fields});
-    data.ag_pairing = agPairing.state;
-    toast(action === "pair" ? "AG Pro 配对成功。请重新唤醒音箱。"
+    const result = await post("/gateway/api/ag-pairing", {action, device: agDevice.value, ...fields});
+    setAgDevices(result.devices);
+    toast(action === "pair" ? "AG Pro 配对成功。请重新唤醒设备。"
       : action === "verify" ? "AG Pro 授权有效。" : "已解除 AG Pro 绑定。");
   } catch (error) {
     toast(error.message, true);
     await refresh();
   } finally {
     agBusy = false;
+    agDevice.disabled = false;
     buttons.forEach(button => button.disabled = false);
     renderAgPairing();
   }
@@ -440,14 +461,14 @@ document.getElementById("ag-trust-cert").addEventListener("click", async () => {
       fingerprint: agProbedCert.fingerprint,
     });
     document.getElementById("ag-cert-box").hidden = true;
-    toast("已保存信任的 AG Pro 证书指纹，请继续点击「配对音箱」。");
+    toast("已保存信任的 AG Pro 证书指纹，请继续点击「配对设备」。");
   } catch (error) {
     toast(error.message, true);
   }
 });
 document.getElementById("ag-verify").addEventListener("click", () => agRequest("verify"));
 document.getElementById("ag-unlink").addEventListener("click", () => {
-  if (confirm("解除这台音箱的 AG Pro 授权？")) agRequest("unlink");
+  if (confirm("解除所选设备的 AG Pro 授权？")) agRequest("unlink");
 });
 function renderAdminPassword() {
   const form = document.getElementById("admin-password-form");
@@ -948,6 +969,7 @@ async function refresh() {
     data = await response.json(); fetchedAt = Date.now();
     document.getElementById("banner").hidden = true;
     render();
+    await refreshAgDevices();
   } catch (e) {
     document.getElementById("banner").hidden = false;
   }

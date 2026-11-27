@@ -47,7 +47,6 @@ class GatewayPageHandler:
                                  "password_setup": admin_password.setup_available(admin_password.record()),
                                  "password_setup_required": control.requires_password_setup(self.config),
                                  "password_managed": bool(admin_password.record().get("verifier")),
-                                 "ag_pairing": voice_pairing.status()["state"],
                                  "settings": control.settings_view(self.config), "modules": checked,
                                  "tasks": handed, "flow": flow.view(self.config),
                                  "firmware": await asyncio.to_thread(firmware.listing),
@@ -59,6 +58,22 @@ class GatewayPageHandler:
         if admin_password.record().get("verifier") and not request.secure:
             return False
         return control.allowed(self.config, request.headers.get("X-Gateway-Token", ""))
+
+    def _ag_devices(self):
+        devices = {}
+        for device_id in voice_pairing.device_ids():
+            board = status._boards.get(device_id, {})
+            devices[device_id] = {"id": device_id, "label": board.get("name") or board.get("type") or "语音设备",
+                                  "online": False}
+        live_boards = {conn.device_id for conn in status._conns.values()}
+        for device_id, client_id in voice_pairing.seen_boards().items():
+            board = status._boards.get(device_id, {})
+            if not status.is_bridge(device_id):
+                devices[device_id] = {"id": device_id, "label": board.get("name") or board.get("type") or "ESP32",
+                                      "online": device_id in live_boards, "clientId": client_id}
+        for device_id in speaker_control.speakers:
+            devices[device_id] = {"id": device_id, "label": "小爱音箱", "online": True}
+        return devices
 
     async def handle_ag_pairing(self, request):
         def reply(data, status=200):
@@ -83,26 +98,38 @@ class GatewayPageHandler:
             if action == "trust-cert":
                 trusted_info = await asyncio.to_thread(voice_pairing.trust_cert, body.get("origin"), body.get("fingerprint"))
                 return reply(trusted_info)
+            devices = self._ag_devices()
+            device_id = body.get("device")
+            if action in ("pair", "verify", "unlink") and (
+                not isinstance(device_id, str) or device_id not in devices
+            ):
+                return reply({"error": "请选择要管理的语音设备。"}, 409)
             if action == "pair":
                 selected = (self.config.get("selected_module") or {}).get("LLM")
                 llm = (self.config.get("LLM") or {}).get(selected) or {}
                 if llm.get("type") != "aura":
                     return reply({"error": "请先为网关启用 Aura Grid Pro 对话模块。"}, 409)
-                if len(speaker_control.speakers) != 1:
-                    return reply({"error": "请先连接一台要绑定的音箱。"}, 409)
-                device_id = next(iter(speaker_control.speakers))
-                await asyncio.to_thread(voice_pairing.pair, body.get("origin"), body.get("code"), device_id)
+                target = devices[device_id]
+                if not target["online"] and not target.get("clientId"):
+                    return reply({"error": "请先唤醒要配对的设备，再提交配对码。"}, 409)
+                await asyncio.to_thread(voice_pairing.pair, body.get("origin"), body.get("code"), device_id,
+                                        client_id=target.get("clientId"))
             elif action == "verify":
-                await asyncio.to_thread(voice_pairing.verify)
+                await asyncio.to_thread(voice_pairing.verify, device_id)
             elif action == "unlink":
-                await asyncio.to_thread(voice_pairing.unlink)
+                await asyncio.to_thread(voice_pairing.unlink, device_id)
             elif action != "status":
                 return reply({"error": "未知操作。"}, 400)
         except (voice_pairing.PairingError, PermissionError) as error:
             return reply({"error": str(error)}, 409)
         except OSError:
             return reply({"error": "无法读取或保存授权配置。"}, 500)
-        return reply(voice_pairing.status())
+        return reply({"devices": [
+            {key: device[key] for key in ("id", "label", "online")}
+            | {"pairable": device["online"] or bool(device.get("clientId"))}
+            | voice_pairing.status(device["id"])
+            for device in self._ag_devices().values()
+        ]})
 
     async def handle_login(self, request):
         if admin_password.record().get("verifier") and not request.secure:

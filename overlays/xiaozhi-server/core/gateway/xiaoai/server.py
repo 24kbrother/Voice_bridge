@@ -218,7 +218,27 @@ class XiaoaiServer:
             if not secrets.compare_digest(supplied.encode(), f"Bearer {secret}".encode()):
                 raise web.HTTPUnauthorized()
             if request.method == "GET":
-                return web.json_response(self.wake_word_state())
+                from core.gateway import voice_pairing
+
+                connections = list(status._conns.values())
+                devices = []
+                for device_id in voice_pairing.device_ids():
+                    record = voice_pairing.binding(device_id)
+                    if not record or not record.get("credential"):
+                        continue
+                    is_board = bool(record.get("clientId"))
+                    board = status._boards.get(device_id, {})
+                    conn = next((item for item in connections if item.device_id == device_id
+                                 and item.headers.get("client-id") == record.get("clientId")), None)
+                    wake = board.get("reported_wake") if is_board else None
+                    devices.append({
+                        "voiceDeviceId": record["voiceDeviceId"],
+                        "label": (board.get("name") or board.get("type") or "ESP32") if is_board else "OH2P",
+                        "source": "board" if is_board else "gateway",
+                        "online": conn is not None if is_board else device_id in speaker_control.speakers,
+                        "words": [wake] if wake else [],
+                    })
+                return web.json_response(self.wake_word_state() | {"devices": devices})
             try:
                 data = await request.json()
                 if not isinstance(data, dict) or not isinstance(data.get("words"), list):

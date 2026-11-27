@@ -67,3 +67,37 @@ class VoicePairingTest(unittest.TestCase):
                 with self.assertRaises(restarted.PairingError):
                     restarted.access(managed)
             self.assertEqual(actions, ["pair", "renew", "renew", "renew", "unlink"])
+
+    def test_legacy_speaker_and_box3_keep_independent_authorizations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            module = load_pairing()
+            module.PATH = Path(tmp) / "authorization.json"
+            legacy = {
+                "origin": "https://ag.example.test", "credential": "A" * 32,
+                "memberName": "Living room", "managed": True, "voiceGatewayId": "gateway",
+                "voiceDeviceId": "speaker", "sourceDeviceId": "oh2p",
+            }
+            module._save(legacy)
+
+            def post(origin, action, *, token=None, body=None):
+                if action == "pair":
+                    self.assertEqual(body["voiceGatewayId"], "gateway")
+                    self.assertNotEqual(body["voiceDeviceId"], "speaker")
+                    return {**body, "deviceCredential": "B" * 32, "memberName": "Portable"}
+                if action == "renew":
+                    return {"accessToken": token.lower(), "expiresIn": 360}
+                self.assertEqual(action, "unlink")
+                self.assertEqual(token, "B" * 32)
+
+            with patch.object(module, "_post", side_effect=post):
+                module.pair("https://ag.example.test", "X" * 32, "box3", client_id="box-client")
+                self.assertEqual(module.binding("oh2p"), legacy)
+                box = module.binding("box3")
+                self.assertEqual(box["clientId"], "box-client")
+                self.assertEqual(module.access(legacy), "a" * 32)
+                self.assertEqual(module.access(box), "b" * 32)
+                module.unlink("box3")
+                self.assertEqual(module.status("box3")["state"], "unpaired")
+                with self.assertRaises(module.PairingError):
+                    module.access(box)
+                self.assertEqual(module.access(legacy), "a" * 32)

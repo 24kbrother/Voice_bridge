@@ -17,8 +17,9 @@ import httpx
 PATH = Path("/data/voice-bridge/private/ag-voice-authorization.json")
 TRUSTED_CERT_PATH = Path("/data/voice-bridge/private/ag-trusted-cert.pem")
 _lock = threading.RLock()
-_cached = None
-_state = "unpaired"
+_cached = {}
+_states = {}
+_seen_boards = {}
 
 
 class PairingError(Exception):
@@ -131,11 +132,22 @@ def _origin(value):
     raise PairingError("请输入 AG Pro 的 HTTPS 地址。")
 
 
-def status():
-    # A read of the atomically replaced file does not wait for network I/O during polling.
-    record = _load()
+def _records():
+    data = _load()
+    if "devices" in data:
+        return data
+    device_id = data.get("sourceDeviceId")
+    return {"voiceGatewayId": data.get("voiceGatewayId"),
+            "devices": {device_id: data} if device_id else {}}
+
+
+def status(device_id=None):
+    records = _records()["devices"]
+    if device_id is None and len(records) == 1:
+        device_id = next(iter(records))
+    record = records.get(device_id, {})
     return {
-        "state": (_state if _state != "unpaired" else "unchecked") if record.get("credential") else "unpaired",
+        "state": _states.get(device_id, "unchecked") if record.get("credential") else "unpaired",
         "origin": record.get("origin"),
         "memberName": record.get("memberName"),
         "voiceGatewayId": record.get("voiceGatewayId"),
@@ -143,27 +155,43 @@ def status():
     }
 
 
+def note_board(device_id, client_id):
+    if device_id and client_id:
+        _seen_boards[device_id] = client_id
+
+
+def seen_boards():
+    return _seen_boards.copy()
+
+
+def device_ids():
+    return _records()["devices"].keys()
+
+
 def binding(device_id):
-    record = _load()
-    if record.get("managed") and record.get("sourceDeviceId") == device_id:
+    record = _records()["devices"].get(device_id)
+    if record and record.get("managed"):
         return record
 
 
-def pair(origin, code, device_id):
-    global _cached, _state
+def pair(origin, code, device_id, *, client_id=None):
     origin = _origin(origin)
     if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32}", code.strip()):
         raise PairingError("请输入 AG Pro 生成的配对码。")
     with _lock:
-        previous = _load()
+        data = _records()
+        previous = data["devices"].get(device_id, {})
         if previous.get("credential"):
             raise PairingError("请先解除当前授权，再重新配对。")
-        gateway_id = previous.get("voiceGatewayId") or str(uuid.uuid4())
-        speaker_id = previous.get("voiceDeviceId") if previous.get("sourceDeviceId") == device_id else None
-        speaker_id = speaker_id or str(uuid.uuid4())
-        if not previous.get("voiceGatewayId") or previous.get("voiceDeviceId") != speaker_id:
-            _save({"voiceGatewayId": gateway_id, "voiceDeviceId": speaker_id, "sourceDeviceId": device_id,
-                   "managed": previous.get("managed", False)})
+        gateway_id = data["voiceGatewayId"] or str(uuid.uuid4())
+        speaker_id = previous.get("voiceDeviceId") or str(uuid.uuid4())
+        data["voiceGatewayId"] = gateway_id
+        identity = {"voiceGatewayId": gateway_id, "voiceDeviceId": speaker_id, "sourceDeviceId": device_id,
+                    "managed": previous.get("managed", False)}
+        if client_id:
+            identity["clientId"] = client_id
+        data["devices"][device_id] = identity
+        _save(data)
         result = _post(origin, "pair", body={
             "pairingCode": code.strip(), "voiceGatewayId": gateway_id, "voiceDeviceId": speaker_id,
         })
@@ -172,25 +200,27 @@ def pair(origin, code, device_id):
                 not isinstance(result.get("deviceCredential"), str) or
                 not re.fullmatch(r"[A-Za-z0-9_-]{32}", result["deviceCredential"])):
             raise PairingError("AG Pro 返回的授权信息无效。")
-        _save({
-            "origin": origin, "credential": result["deviceCredential"], "memberName": result["memberName"], "managed": True,
-            "voiceGatewayId": gateway_id, "voiceDeviceId": speaker_id, "sourceDeviceId": device_id,
-        })
-        _cached = None
-        _state = "connected"
+        data["devices"][device_id] = identity | {
+            "origin": origin, "credential": result["deviceCredential"],
+            "memberName": result["memberName"], "managed": True,
+        }
+        _save(data)
+        _cached.pop(device_id, None)
+        _states[device_id] = "connected"
 
 
 def access(record, *, rejected=None, force=False):
-    global _cached, _state
+    device_id = record["sourceDeviceId"]
     with _lock:
-        if _load() != record:
+        if binding(device_id) != record:
             raise PairingError("语音授权已更改，请重新唤醒。")
         credential = record.get("credential")
         if not credential:
             raise PairingError("请在悟空语音管理页重新配对 AG Pro。")
-        if (not force and _cached and _cached[0] == credential and _cached[1] != rejected and
-                _cached[2] > time.monotonic() + 30):
-            return _cached[1]
+        cached = _cached.get(device_id)
+        if (not force and cached and cached[0] == credential and cached[1] != rejected and
+                cached[2] > time.monotonic() + 30):
+            return cached[1]
         try:
             result = _post(record["origin"], "renew", token=credential)
             token = result["accessToken"]
@@ -198,34 +228,43 @@ def access(record, *, rejected=None, force=False):
             if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32}", token) or type(expiry) is not int or expiry <= 0:
                 raise ValueError
         except PermissionError:
-            _cached = None
-            _state = "revoked"
+            _cached.pop(device_id, None)
+            _states[device_id] = "revoked"
             raise PairingError("AG Pro 授权已失效，请重新配对。") from None
         except (PairingError, KeyError, ValueError, TypeError):
-            _state = "unavailable"
+            _states[device_id] = "unavailable"
             raise PairingError("暂时无法续期 AG Pro 授权。") from None
-        _cached = (credential, token, time.monotonic() + expiry)
-        _state = "connected"
+        _cached[device_id] = (credential, token, time.monotonic() + expiry)
+        _states[device_id] = "connected"
         return token
 
 
-def verify():
-    record = _load()
+def verify(device_id=None):
+    devices = _records()["devices"]
+    if device_id is None and len(devices) == 1:
+        device_id = next(iter(devices))
+    record = devices.get(device_id, {})
     if not record.get("credential"):
         raise PairingError("请先配对 AG Pro。")
     access(record, force=True)
 
 
-def unlink():
-    global _cached, _state
+def unlink(device_id=None):
     with _lock:
-        record = _load()
+        data = _records()
+        devices = data["devices"]
+        if device_id is None and len(devices) == 1:
+            device_id = next(iter(devices))
+        record = devices.get(device_id, {})
         if not record.get("credential"):
             return
         try:
             _post(record["origin"], "unlink", token=record["credential"])
         except PermissionError:
             pass
-        _save({key: record[key] for key in ("voiceGatewayId", "voiceDeviceId", "sourceDeviceId", "managed")})
-        _cached = None
-        _state = "unpaired"
+        devices[device_id] = {key: record[key] for key in
+                              ("voiceGatewayId", "voiceDeviceId", "sourceDeviceId", "managed", "clientId")
+                              if key in record}
+        _save(data)
+        _cached.pop(device_id, None)
+        _states.pop(device_id, None)

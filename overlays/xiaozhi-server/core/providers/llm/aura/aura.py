@@ -50,6 +50,16 @@ class LLMProvider(LLMProviderBase):
 
         return remove
 
+    def response_for_device(self, session_id, dialogue, device_id, client_id):
+        pairing = voice_pairing.binding(device_id)
+        if not pairing:
+            yield from self.response(session_id, dialogue)
+            return
+        if not client_id or pairing.get("clientId") != client_id:
+            yield "语音设备身份已更改，请在悟空语音管理页重新配对。"
+            return
+        yield from self.response(session_id, dialogue, board_pairing=pairing)
+
     def response(self, session_id, dialogue, **kwargs):
         message = next(
             (entry["content"] for entry in reversed(dialogue) if entry["role"] == "user"),
@@ -62,7 +72,8 @@ class LLMProvider(LLMProviderBase):
             binding = self._bindings.get(session_id)
             if binding:
                 binding.turn_id = turn_id
-        pairing = binding.pairing if binding else None
+        board_pairing = kwargs.get("board_pairing")
+        pairing = binding.pairing if binding else board_pairing
         try:
             token = voice_pairing.access(pairing) if pairing else self.token_file.read_text().strip()
             if not token:
@@ -80,6 +91,12 @@ class LLMProvider(LLMProviderBase):
                 "protocolVersion": 1, "gatewayId": binding.gateway_id, "speakerId": binding.speaker_id,
                 "conversationId": binding.conversation_id, "turnId": turn_id,
                 "requestId": str(uuid.uuid4()), "capabilities": ["end_conversation"],
+            }
+        elif board_pairing:
+            request["voiceContext"] = {
+                "protocolVersion": 1, "gatewayId": pairing["voiceGatewayId"],
+                "speakerId": pairing["voiceDeviceId"], "conversationId": session_id,
+                "turnId": turn_id, "requestId": str(uuid.uuid4()), "capabilities": [],
             }
         try:
             endpoint = f"{pairing['origin']}/api/v1/agent/voice-chat" if pairing else self.endpoint
@@ -119,6 +136,8 @@ class LLMProvider(LLMProviderBase):
                         and action.get("parameters") == {"acknowledgement": "earcon"}):
                     binding.loop.call_soon_threadsafe(end_if_current)
                     return
+        if board_pairing and board_pairing != voice_pairing.binding(board_pairing["sourceDeviceId"]):
+            return
         reply = result.get("reply")
         outcome = result.get("outcome")
         if outcome == "success" and (not reply or result.get("speak") is False):

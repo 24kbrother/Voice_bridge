@@ -53,6 +53,12 @@ TAG = __name__
 auto_import_modules("plugins_func.functions")
 
 
+BOARD_EXIT_COMMAND = re.compile(
+    r"(?:(?:好的?|嗯|嘿|不用了)[，,、\s]*)?(?:请)?"
+    r"(?:你?退下|结束(?:这次)?对话|不需要你了|没你(?:什么)?事了(?:[，,、\s]*你?退下)?|你休息吧|你不用管了)[吧啊呀]?"
+)
+
+
 class TTSException(RuntimeError):
     pass
 
@@ -215,11 +221,14 @@ class ConnectionHandler:
                 self.client_ip = real_ip.split(",")[0].strip()
             else:
                 self.client_ip = ws.remote_address[0]
-            self.logger.bind(tag=TAG).info(
-                f"{self.client_ip} conn - Headers: {self.headers}"
-            )
+            self.logger.bind(tag=TAG).info(f"{self.client_ip} conn - device: {self.headers.get('device-id')}")
 
             self.device_id = self.headers.get("device-id", None)
+            if isinstance(ws, websockets.ServerConnection):
+                from core.gateway import voice_pairing
+
+                voice_pairing.note_board(self.device_id, self.headers.get("client-id"))
+                self.speaker_local_intent = self._board_local_intent
             gateway_status.connected(self)
 
             # 认证通过,继续处理
@@ -368,6 +377,8 @@ class ConnectionHandler:
         # 不需要绑定，继续处理消息
 
         if isinstance(message, str):
+            if isinstance(self.websocket, websockets.ServerConnection):
+                self._record_board_wake_word(message)
             await handleTextMessage(self, message)
         elif isinstance(message, bytes):
             if self.vad is None or self.asr is None:
@@ -1138,12 +1149,16 @@ class ConnectionHandler:
                     functions=functions,
                 )
             else:
-                llm_responses = self.llm.response(
-                    self.session_id,
-                    self.dialogue.get_llm_dialogue_with_memory(
-                        memory_str, self.config.get("voiceprint", {}), speaker_for_system
-                    ),
+                dialogue = self.dialogue.get_llm_dialogue_with_memory(
+                    memory_str, self.config.get("voiceprint", {}), speaker_for_system
                 )
+                device_response = getattr(self.llm, "response_for_device", None)
+                if isinstance(self.websocket, websockets.ServerConnection) and device_response:
+                    llm_responses = device_response(
+                        self.session_id, dialogue, self.device_id, self.headers.get("client-id")
+                    )
+                else:
+                    llm_responses = self.llm.response(self.session_id, dialogue)
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"LLM 处理出错 {query}: {e}")
             return None
@@ -1538,6 +1553,43 @@ class ConnectionHandler:
     def clearSpeakStatus(self):
         self.client_is_speaking = False
         self.logger.bind(tag=TAG).debug(f"清除服务端讲话状态")
+
+    def _record_board_wake_word(self, message):
+        try:
+            event = json.loads(message)
+        except ValueError:
+            return
+        if not isinstance(event, dict) or event.get("type") != "listen" or event.get("state") != "detect":
+            return
+        word = event.get("text")
+        if not isinstance(word, str) or not 0 < len(word.strip()) <= 80 or word.startswith("[device_call]"):
+            return
+        from core.gateway import voice_pairing
+
+        pairing = voice_pairing.binding(self.device_id)
+        if not pairing or pairing.get("clientId") != self.headers.get("client-id"):
+            return
+        board = gateway_status._boards.get(self.device_id)
+        if board is not None and board.get("reported_wake") != word.strip():
+            board["reported_wake"] = word.strip()
+            gateway_status._save()
+
+    async def _board_local_intent(self, text):
+        if isinstance(text, str) and text.lstrip().startswith("{"):
+            try:
+                data = json.loads(text)
+                text = data.get("content") if isinstance(data, dict) else None
+            except ValueError:
+                return False
+        if not isinstance(text, str) or not BOARD_EXIT_COMMAND.fullmatch(text.strip(" \t\r\n。！？!?，,、；;．.")):
+            return False
+        self.client_abort = True
+        self.clear_queues()
+        self.logger.bind(tag=TAG).info("语音板结束对话，关闭音频通道")
+        # Let the WebSocket receive loop perform cleanup. Calling close() here
+        # would also tear down the ASR task that delivered the utterance.
+        await self.websocket.close(code=1000)
+        return True
 
     async def close(self, ws=None):
         """资源清理方法"""
