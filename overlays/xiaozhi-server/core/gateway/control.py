@@ -269,7 +269,7 @@ async def board_wake_word(config, conn, text) -> dict:
         raise ControlError(reason)
     board = status._boards.get(conn.device_id, {})
     source, reason = wake_assets.package_assets(wake_assets.firmware_root(config), board.get("type", ""),
-                                                board.get("version", ""))
+                                                board.get("version", ""), board.get("name", ""))
     if reason:
         raise ControlError(reason)
     try:

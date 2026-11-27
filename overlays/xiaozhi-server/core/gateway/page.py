@@ -42,7 +42,14 @@ class GatewayPageHandler:
         music = await asyncio.to_thread(control.music_status)
         checked = await asyncio.to_thread(modules.cached, self.config)
         handed = await asyncio.to_thread(tasks.cached, self.config, status.names())
-        return web.json_response(status.snapshot(self.config) | {"music": music,
+        snapshot = status.snapshot(self.config)
+        for board in snapshot["boards"]:
+            if board["type"] == "esp-box-3":
+                _, reason = wake_assets.package_assets(
+                    wake_assets.firmware_root(self.config), board["type"], board["version"], board["variant"]
+                )
+                board["wake_edit_error"] = reason
+        return web.json_response(snapshot | {"music": music,
                                  "password": control.password_required(self.config),
                                  "password_setup": admin_password.setup_available(admin_password.record()),
                                  "password_setup_required": control.requires_password_setup(self.config),

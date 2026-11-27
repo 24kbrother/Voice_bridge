@@ -1570,9 +1570,15 @@ class ConnectionHandler:
         if not pairing or pairing.get("clientId") != self.headers.get("client-id"):
             return
         board = gateway_status._boards.get(self.device_id)
-        if board is not None and board.get("reported_wake") != word.strip():
-            board["reported_wake"] = word.strip()
-            gateway_status._save()
+        if board is not None:
+            word = word.strip()
+            if board.get("reported_wake") != word or board.get("wake_new") == word:
+                board["reported_wake"] = word
+                board["wake"] = word
+                if board.get("wake_new") == word:
+                    board.pop("wake_new", None)
+                    board.pop("wake_new_at", None)
+                gateway_status._save()
 
     async def _board_local_intent(self, text):
         if isinstance(text, str) and text.lstrip().startswith("{"):
