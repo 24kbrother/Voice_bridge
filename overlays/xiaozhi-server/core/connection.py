@@ -19,6 +19,7 @@ from core.utils.util import (
     check_vad_update,
     check_asr_update,
     filter_sensitive_info,
+    remove_punctuation_and_length,
 )
 from typing import Dict, Any
 from collections import deque
@@ -122,6 +123,7 @@ class ConnectionHandler:
         # 客户端状态相关
         self.client_abort = False
         self.client_is_speaking = False
+        self.box3_silence_clock = None
         self.client_listen_mode = "auto"
         self.client_aec = False  # 是否启用了服务端AEC
 
@@ -229,6 +231,9 @@ class ConnectionHandler:
 
                 voice_pairing.note_board(self.device_id, self.headers.get("client-id"))
                 self.speaker_local_intent = self._board_local_intent
+                board = gateway_status._boards.get(self.device_id, {})
+                if board.get("type") == "esp-box-3":
+                    self.box3_silence_clock = time.monotonic()
             gateway_status.connected(self)
 
             # 认证通过,继续处理
@@ -1552,6 +1557,8 @@ class ConnectionHandler:
 
     def clearSpeakStatus(self):
         self.client_is_speaking = False
+        if self.box3_silence_clock is not None:
+            self.box3_silence_clock = time.monotonic()
         self.logger.bind(tag=TAG).debug(f"清除服务端讲话状态")
 
     def _record_board_wake_word(self, message):
@@ -1572,10 +1579,17 @@ class ConnectionHandler:
         board = gateway_status._boards.get(self.device_id)
         if board is not None:
             word = word.strip()
-            if board.get("reported_wake") != word or board.get("wake_new") == word:
+            if board.get("type") == "esp-box-3":
+                _, self.device_wake_word = remove_punctuation_and_length(word)
+            pending_words = board.get("wake_words_new") if isinstance(board.get("wake_words_new"), list) else []
+            matched_pending = (word in pending_words) or (board.get("wake_new") == word)
+            if board.get("reported_wake") != word or matched_pending:
                 board["reported_wake"] = word
                 board["wake"] = word
-                if board.get("wake_new") == word:
+                if matched_pending:
+                    if pending_words:
+                        board["wake_words"] = list(pending_words)
+                    board.pop("wake_words_new", None)
                     board.pop("wake_new", None)
                     board.pop("wake_new_at", None)
                 gateway_status._save()
@@ -1786,6 +1800,12 @@ class ConnectionHandler:
         """检查连接超时"""
         try:
             while not self.stop_event.is_set():
+                if (self.box3_silence_clock is not None and not self.client_is_speaking
+                        and not self.need_bind and self.client_listen_mode != "manual"
+                        and time.monotonic() - self.box3_silence_clock >= 10):
+                    self.logger.bind(tag=TAG).info("BOX-3 静默 10 秒，关闭音频通道并返回待机")
+                    await self.websocket.close(code=1000)
+                    break
                 last_activity_time = self.last_activity_time
                 if self.need_bind:
                     last_activity_time = self.first_activity_time
@@ -1807,7 +1827,7 @@ class ConnectionHandler:
                                 )
                         break
                 # 每10秒检查一次，避免过于频繁
-                await asyncio.sleep(10)
+                await asyncio.sleep(1 if self.box3_silence_clock is not None else 10)
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"超时检查任务出错: {e}")
         finally:

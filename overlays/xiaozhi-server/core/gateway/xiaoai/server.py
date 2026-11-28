@@ -212,14 +212,12 @@ class XiaoaiServer:
             return
 
         async def handler(request):
-            from core.gateway import settings as saved
+            from core.gateway import control, settings as saved, voice_pairing, wake_assets
 
             supplied = request.headers.get("Authorization", "")
             if not secrets.compare_digest(supplied.encode(), f"Bearer {secret}".encode()):
                 raise web.HTTPUnauthorized()
             if request.method == "GET":
-                from core.gateway import voice_pairing
-
                 connections = list(status._conns.values())
                 devices = []
                 for device_id in voice_pairing.device_ids():
@@ -230,15 +228,56 @@ class XiaoaiServer:
                     board = status._boards.get(device_id, {})
                     conn = next((item for item in connections if item.device_id == device_id
                                  and item.headers.get("client-id") == record.get("clientId")), None)
+                    board_words = (board.get("wake_words")
+                                   if is_board and isinstance(board.get("wake_words"), list) and board.get("wake_words")
+                                   else None)
                     wake = board.get("reported_wake") if is_board else None
+                    words_out = list(board_words) if board_words else ([wake] if wake else [])
+                    resource, _ = wake_assets.package_assets(
+                        wake_assets.firmware_root(self.config), board.get("type", ""),
+                        board.get("version", ""), board.get("name", ""),
+                    ) if is_board else (None, None)
                     devices.append({
                         "voiceDeviceId": record["voiceDeviceId"],
                         "label": (board.get("name") or board.get("type") or "ESP32") if is_board else "OH2P",
                         "source": "board" if is_board else "gateway",
                         "online": conn is not None if is_board else device_id in speaker_control.speakers,
-                        "words": [wake] if wake else [],
+                        "words": words_out if is_board else [],
+                        "editable": resource is not None,
+                        "pendingWord": board.get("wake_new") if is_board else None,
                     })
                 return web.json_response(self.wake_word_state() | {"devices": devices})
+            if "voiceDeviceId" in request.match_info:
+                grant_id = request.match_info["voiceDeviceId"]
+                for device_id in voice_pairing.device_ids():
+                    record = voice_pairing.binding(device_id)
+                    if (record and record.get("credential") and record.get("clientId")
+                            and record.get("voiceDeviceId") == grant_id):
+                        break
+                else:
+                    return web.json_response({"error": "没有这台已授权的语音板"}, status=404)
+                conn = next((item for item in status._conns.values() if item.device_id == device_id
+                             and item.headers.get("client-id") == record["clientId"]), None)
+                if conn is None:
+                    return web.json_response({"error": "请先唤醒这台语音板，再保存唤醒词"}, status=409)
+                try:
+                    body = await request.json()
+                    if not isinstance(body, dict):
+                        raise ValueError("请输入 1–5 个唤醒词")
+                    if isinstance(body.get("words"), list):
+                        value = body["words"]
+                    elif isinstance(body.get("word"), str):
+                        value = [body["word"]]
+                    else:
+                        raise ValueError("请输入 1–5 个唤醒词")
+                    reboot_delay_ms = body.get("rebootDelayMs", 0)
+                    reboot_delay = (float(reboot_delay_ms) / 1000.0
+                                    if isinstance(reboot_delay_ms, (int, float)) and 0 < reboot_delay_ms <= 15000
+                                    else 0.0)
+                    result = await control.board_wake_word(self.config, conn, value, reboot_delay=reboot_delay)
+                    return web.json_response(result)
+                except (ValueError, control.ControlError) as error:
+                    return web.json_response({"error": str(error)}, status=400)
             try:
                 data = await request.json()
                 if not isinstance(data, dict) or not isinstance(data.get("words"), list):
@@ -256,6 +295,7 @@ class XiaoaiServer:
         app = web.Application(client_max_size=4096)
         app.router.add_get("/wake-words", handler)
         app.router.add_put("/wake-words", handler)
+        app.router.add_put("/wake-words/{voiceDeviceId}", handler)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         try:

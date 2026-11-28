@@ -12,6 +12,7 @@ pack_assets_simple()），两边改出来的文件逐字节一样：
   数据里每个文件前面有 "ZZ"（0x5A5A），offset 从数据区开头算
   校验和 = (文件表 + 数据) 所有字节之和 & 0xFFFF
 """
+import asyncio
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ from core.gateway.board_tools import call_board_tool
 
 _NAME_LEN = 32
 _TABLE_ENTRY = 44
+MAX_BOARD_WAKE_WORDS = 5
 # 中文 MultiNet 的命令词是不带声调的拼音，ü 写成 v
 _COMMAND = re.compile(r"^[a-z]+(?: [a-z]+)*$")
 
@@ -103,21 +105,55 @@ def check_wake_word(text: str, command: str):
     return None
 
 
-def set_wake_word(image: bytes, text: str, command: str, threshold=None) -> bytes:
-    """换掉资源包里的唤醒词，其他文件原样保留；和 web/lib/assets.js 的 setWakeWord 一样。"""
-    reason = check_wake_word(text, command)
-    if reason:
-        raise ValueError(reason)
+def normalize_wake_words(value) -> list[str]:
+    """把单个或列表形式的板端唤醒词规范成去重后的 1–5 个词。"""
+    if isinstance(value, str):
+        candidates = re.split(r"[,，、\n]+", value)
+    elif isinstance(value, (list, tuple)):
+        candidates = value
+    else:
+        raise ValueError(f"板端唤醒词需为 1–{MAX_BOARD_WAKE_WORDS} 个中文词")
+    words: list[str] = []
+    for item in candidates:
+        if not isinstance(item, str):
+            raise ValueError(f"板端唤醒词需为 1–{MAX_BOARD_WAKE_WORDS} 个中文词")
+        word = item.strip()
+        if word and word not in words:
+            words.append(word)
+    if not 1 <= len(words) <= MAX_BOARD_WAKE_WORDS:
+        raise ValueError(f"板端唤醒词需为 1–{MAX_BOARD_WAKE_WORDS} 个中文词")
+    return words
+
+
+def set_wake_words(image: bytes, entries: list[tuple[str, str]], threshold=None) -> bytes:
+    """换掉资源包里的唤醒词列表（1–5 条），其他文件原样保留。"""
+    if not 1 <= len(entries) <= MAX_BOARD_WAKE_WORDS:
+        raise ValueError(f"板端唤醒词需为 1–{MAX_BOARD_WAKE_WORDS} 个中文词")
+    seen: set[str] = set()
+    commands = []
+    for text, command in entries:
+        reason = check_wake_word(text, command)
+        if reason:
+            raise ValueError(reason)
+        if text in seen:
+            continue
+        seen.add(text)
+        commands.append({"command": command, "text": text, "action": "wake"})
     files = read_assets(image)
     index, config = _index(files)
     if not config.get("multinet_model"):
         raise ValueError("这个固件的资源分区不支持自定义唤醒词")
-    config["multinet_model"]["commands"] = [{"command": command, "text": text, "action": "wake"}]
+    config["multinet_model"]["commands"] = commands
     if threshold is not None:
         config["multinet_model"]["threshold"] = threshold
     # 和 JSON.stringify(json, null, 4) 一样的写法
     index.data = json.dumps(config, ensure_ascii=False, indent=4).encode()
     return pack_assets(files)
+
+
+def set_wake_word(image: bytes, text: str, command: str, threshold=None) -> bytes:
+    """换掉资源包里的唤醒词，其他文件原样保留；和 web/lib/assets.js 的 setWakeWord 一样。"""
+    return set_wake_words(image, [(text, command)], threshold=threshold)
 
 
 def save(device_id: str, image: bytes) -> str:
@@ -151,19 +187,43 @@ def download_url(config: dict, filename: str) -> str:
     return get_vision_url(config).replace("/mcp/vision/explain", f"/gateway/assets/{filename}")
 
 
-async def change_wake_word(conn, source: bytes, text: str, command: str, reboot: bool = True) -> dict:
-    """生成新资源包、把地址发给板子；reboot=True 时让板子重启，开机下载后用新唤醒词。"""
-    image = set_wake_word(source, text, command)
+async def _delayed_reboot(conn, delay_s: float):
+    await asyncio.sleep(delay_s)
+    try:
+        await call_board_tool(conn, "self.reboot", {}, timeout=5)
+    except Exception:
+        pass
+
+
+async def change_wake_words(conn, source: bytes, entries: list[tuple[str, str]],
+                            reboot: bool = True, reboot_delay: float = 0.0) -> dict:
+    """生成新资源包、把地址发给板子；reboot=True 时让板子重启，开机下载后用新唤醒词列表。"""
+    image = set_wake_words(source, entries)
     url = download_url(conn.config, save(conn.device_id, image))
     await call_board_tool(conn, "self.assets.set_download_url", {"url": url})
-    result = {"url": url, "size": len(image), "wake": {"text": text, "command": command}, "rebooting": reboot}
+    result = {
+        "url": url,
+        "size": len(image),
+        "wake": {"text": entries[0][0], "command": entries[0][1]},
+        "wakes": [{"text": text, "command": command} for text, command in entries],
+        "rebooting": reboot,
+    }
     if reboot:
-        try:
-            await call_board_tool(conn, "self.reboot", {}, timeout=5)
-        except RuntimeError:
-            # 实机：板子收到后立刻断开重启，来不及回应（2026-10-30）。地址已经存进板子，不算失败。
-            result["note"] = "重启指令没收到回应：板子多半已经在重启；如果没有重启，请手动重启。"
+        if reboot_delay and reboot_delay > 0:
+            asyncio.create_task(_delayed_reboot(conn, float(reboot_delay)))
+            result["reboot_delay_s"] = float(reboot_delay)
+        else:
+            try:
+                await call_board_tool(conn, "self.reboot", {}, timeout=5)
+            except RuntimeError:
+                # 实机：板子收到后立刻断开重启，来不及回应（2026-10-30）。地址已经存进板子，不算失败。
+                result["note"] = "重启指令没收到回应：板子多半已经在重启；如果没有重启，请手动重启。"
     return result
+
+
+async def change_wake_word(conn, source: bytes, text: str, command: str, reboot: bool = True) -> dict:
+    """生成新资源包、把地址发给板子；reboot=True 时让板子重启，开机下载后用新唤醒词。"""
+    return await change_wake_words(conn, source, [(text, command)], reboot=reboot)
 
 
 # 板子上报的型号（OTA 的 board.type）里带的字 → web/boards.json 的 id
