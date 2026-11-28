@@ -10,13 +10,27 @@ from pathlib import Path
 
 from aiohttp import web
 
-from core.gateway import admin_password, control, firmware, flow, modules, status, tasks, voice_pairing, wake_assets
+from core.gateway import admin_password, control, firmware, flow, modules, settings, status, tasks, voice_pairing, wake_assets
 from core.gateway.xiaoai import control as speaker_control, flash_job as speaker_flash, setup as speaker_setup
 
 PAGE = Path(__file__).with_name("page.html")
 NO_STORE = {"Cache-Control": "no-store"}
 LOCAL = {"127.0.0.1", "::1"}
 MAX_ASSETS = 8 * 1024 * 1024  # the assets partition
+
+
+def _board_id(device):
+    """Full device_id matching `device` or ending with it; error text otherwise."""
+    device = (device or "").strip().lower()
+    known = {k for k in status._boards if k} | {
+        c.device_id for c in list(status._conns.values()) if getattr(c, "device_id", None)
+    }
+    matches = [k for k in known if device and k.lower().endswith(device)]
+    if len(matches) > 1:
+        return None, "有好几块板子对得上，请写完整的板子编号"
+    if not matches:
+        return None, "找不到这块板子"
+    return matches[0], None
 
 
 def _board_conn(device):
@@ -44,6 +58,9 @@ class GatewayPageHandler:
         handed = await asyncio.to_thread(tasks.cached, self.config, status.names())
         snapshot = status.snapshot(self.config)
         for board in snapshot["boards"]:
+            if not board.get("bridge"):
+                full_id, _ = _board_id(board.get("id"))
+                board["subtitle_mode"] = settings.board_subtitle_mode(full_id)
             if board["type"] == "esp-box-3":
                 _, reason = wake_assets.package_assets(
                     wake_assets.firmware_root(self.config), board["type"], board["version"], board["variant"]
@@ -209,6 +226,12 @@ class GatewayPageHandler:
                 if conn is None:
                     return web.json_response({"error": reason.replace("再马上运行", "再点")}, status=409)
                 return web.json_response(await control.board_wake_word(self.config, conn, body.get("value")))
+            if action == "board_subtitle_mode":
+                full_id, reason = _board_id(body.get("device"))
+                if full_id is None:
+                    return web.json_response({"error": reason}, status=400)
+                conn, _ = _board_conn(full_id)
+                return web.json_response(await control.board_subtitle_mode(full_id, body.get("value"), conn=conn))
             if action in control.SETTING_ACTIONS:
                 return web.json_response(await control.settings_action(self.config, action, body.get("value")))
             if action in speaker_flash.ACTIONS:

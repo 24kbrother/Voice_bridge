@@ -17,6 +17,8 @@ from pathlib import Path
 PATH = Path("data") / "gateway_settings.json"  # relative to the server directory, like .config.yaml
 MAX_WORDS = 10
 MAX_LENGTH = 20
+SUBTITLE_MODES = ("off", "asr", "all")
+DEFAULT_SUBTITLE_MODE = "off"
 # A wake word or call name: Chinese characters, letters, digits and spaces
 _WORD = re.compile(r"^[一-鿿A-Za-z0-9 ]+$")
 
@@ -57,6 +59,36 @@ def get(key, default=None):
 def speaker_follow_up(config):
     configured = (config.get("gateway") or {}).get("xiaoai") or {}
     return get("speaker_follow_up", configured.get("follow_up")) is True
+
+
+def board_subtitle_mode(device_id=None) -> str:
+    """Per-board screen subtitle mode ('off', 'asr', 'all'), defaulting to 'off'."""
+    with _lock:
+        data = _read_all()
+        modes = data.get("board_subtitle_modes")
+        mode = modes.get(device_id) if isinstance(modes, dict) and device_id else None
+        if mode not in SUBTITLE_MODES:
+            mode = data.get("board_subtitle_mode", DEFAULT_SUBTITLE_MODE)
+        return mode if mode in SUBTITLE_MODES else DEFAULT_SUBTITLE_MODE
+
+
+def set_board_subtitle_mode(device_id: str, mode) -> str:
+    """Validate and atomically store a board's screen subtitle mode."""
+    normalized = str(mode or "").strip().lower()
+    if normalized not in SUBTITLE_MODES:
+        raise SettingError("字幕模式只能是 off、asr 或 all")
+    with _lock:
+        data = _read_all()
+        modes = data.get("board_subtitle_modes")
+        if not isinstance(modes, dict):
+            modes = {}
+        if device_id:
+            modes[device_id] = normalized
+            data["board_subtitle_modes"] = modes
+        else:
+            data["board_subtitle_mode"] = normalized
+        _write_all(data)
+    return normalized
 
 
 def put(key, value) -> None:

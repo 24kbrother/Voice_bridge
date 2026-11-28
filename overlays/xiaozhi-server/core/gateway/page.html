@@ -571,6 +571,8 @@ function renderMusic() {
 function boardControls(b, i) {
   if (!canControl()) return "";
   const off = !b.online, tools = new Set((i?.tools || []).map(t => t.name));
+  const subMode = b.subtitle_mode || "off";
+  const subModes = [["off", "关闭"], ["asr", "仅显示识别"], ["all", "全部显示"]];
   return `<h4>设置${off ? "（板子待机中：唤醒后再改）" : ""}</h4>
     <div class="ctl">${slider("板子音量", "volume", b.id, i?.volume, off)}${slider("屏幕亮度", "brightness", b.id, i?.brightness, off)}</div>
     <div class="btns">
@@ -579,6 +581,11 @@ function boardControls(b, i) {
       ${tools.has("self.system.reconfigure_wifi") ? `<button class="btn danger" data-act="wifi_config" data-dev="${esc(b.id)}"
         data-ask="让${esc(b.name)}进入配网模式？板子会断开 WiFi，要用手机连它的配网热点重新选 WiFi。" ${off ? "disabled" : ""}>WiFi 配网</button>` : ""}
     </div>
+    <h4>屏幕字幕</h4>
+    <div class="btns">
+      ${subModes.map(([mode, label]) => `<button class="btn ${subMode === mode ? "on" : ""}" data-act="board_subtitle_mode" data-dev="${esc(b.id)}" data-val="${mode}">${label}</button>`).join("")}
+    </div>
+    <p class="note">默认关闭：让机器人双眼保持干净；想看语音识别准确度可去「最近的话」或临时切到「仅显示识别」。OTA 进度、配网与报错等系统提示不受影响。</p>
     ${b.wake_edit_error ? `<h4>唤醒词</h4><p class="note">${esc(b.wake_edit_error)}</p>`
     : tools.has("self.assets.set_download_url") ? `<h4>唤醒词</h4>
     <div class="say"><input id="wake-${esc(b.id).replace(/\W/g, "")}" data-keep value="${esc(b.wake || "")}" placeholder="中文，2–8 个字，比如 你好悟空" ${off ? "disabled" : ""}>

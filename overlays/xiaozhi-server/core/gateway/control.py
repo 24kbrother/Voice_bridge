@@ -18,6 +18,7 @@ BOARD_ACTIONS = {
     "reboot": ("self.reboot", None),
     "wifi_config": ("self.system.reconfigure_wifi", None),
 }
+SUBTITLE_MODE_LABELS = {"off": "关闭", "asr": "仅显示识别", "all": "全部显示"}
 # The board drops the connection right after these, often before answering (2026-10-30).
 LEAVING = {"reboot": "板子正在重启，十几秒后会自己连回来。",
            "wifi_config": "板子已进入配网模式：用手机连它的配网热点（名字在板子屏幕上），在热点页面里选新的 WiFi。"}
@@ -291,3 +292,19 @@ async def board_wake_word(config, conn, value, reboot_delay: float = 0.0) -> dic
     return {"message": f"板子正在重启，开机下载资源包（约 {result['size'] / 1024 / 1024:.1f} MB，屏幕显示进度，"
                        f"下载时不要断电）。之后说「{label}」唤醒。" + (result.get("note") or ""),
             "words": words}
+
+
+async def board_subtitle_mode(device_id: str, value, conn=None) -> dict:
+    """Persist screen subtitle mode on the gateway and sync to the board if online."""
+    from core.gateway import settings
+
+    try:
+        mode = await asyncio.to_thread(settings.set_board_subtitle_mode, device_id, value)
+    except settings.SettingError as e:
+        raise ControlError(str(e)) from None
+    if conn is not None:
+        try:
+            await board_tools.call_board_tool(conn, "self.screen.set_subtitle_mode", {"mode": mode}, timeout=3)
+        except RuntimeError:
+            pass
+    return {"mode": mode, "message": f"屏幕字幕已设为：{SUBTITLE_MODE_LABELS[mode]}。"}
