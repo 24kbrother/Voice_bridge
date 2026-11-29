@@ -61,6 +61,21 @@ class GatewayPageHandler:
             if not board.get("bridge"):
                 full_id, _ = _board_id(board.get("id"))
                 board["subtitle_mode"] = settings.board_subtitle_mode(full_id)
+                raw = status._boards.get(full_id, {}) if full_id else {}
+                raw_words = raw.get("wake_words")
+                if isinstance(raw_words, list) and raw_words:
+                    words = [str(w).strip() for w in raw_words if str(w).strip()]
+                else:
+                    fallback = str(raw.get("reported_wake") or board.get("wake") or "").strip()
+                    words = [w.strip() for w in fallback.split("、") if w.strip()] if fallback else []
+                raw_pending = raw.get("wake_words_new")
+                pending = [str(w).strip() for w in raw_pending if str(w).strip()] if isinstance(raw_pending, list) else []
+                board["wake_words"] = words
+                board["wake_words_pending"] = pending
+                if board.get("wake_pending") and pending:
+                    board["wake"] = "、".join(pending)
+                elif words and not board.get("wake_pending"):
+                    board["wake"] = "、".join(words)
             if board["type"] == "esp-box-3":
                 _, reason = wake_assets.package_assets(
                     wake_assets.firmware_root(self.config), board["type"], board["version"], board["variant"]

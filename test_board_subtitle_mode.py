@@ -156,6 +156,15 @@ class BoardSubtitleModeTest(unittest.TestCase):
         self.assertIn("board_subtitle_mode", html)
         self.assertIn("仅显示识别", html)
         self.assertIn("全部显示", html)
+        self.assertIn("data-wake-del", html)
+        self.assertIn("data-wake-add", html)
+        self.assertIn("data-wake-save", html)
+        self.assertIn("wakeDrafts", html)
+
+    def test_page_py_exposes_board_wake_words_list(self):
+        page_src = (SERVER_ROOT / "core/gateway/page.py").read_text(encoding="utf-8")
+        self.assertIn('board["wake_words"] = words', page_src)
+        self.assertIn('board["wake_words_pending"] = pending', page_src)
 
 
 if __name__ == "__main__":

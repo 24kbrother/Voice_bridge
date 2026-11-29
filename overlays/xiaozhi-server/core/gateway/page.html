@@ -118,6 +118,13 @@ section[hidden] { display: none; }
 .btn.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .btn.danger:hover { border-color: var(--bad); color: var(--bad); }
 .btn[disabled] { opacity: .45; pointer-events: none; }
+.wake-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.wake-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 500; }
+.wake-chip button { all: unset; cursor: pointer; display: inline-grid; place-items: center; width: 18px; height: 18px;
+  border-radius: 50%; font-size: 14px; line-height: 1; color: var(--muted); }
+.wake-chip button:hover { background: var(--bad-soft); color: var(--bad); }
+.wake-chip button[disabled] { opacity: .35; pointer-events: none; }
 .login { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .say { display: flex; gap: 8px; margin-top: 12px; }
 .form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 12px; margin-top: 10px; }
@@ -528,8 +535,72 @@ async function login() {
     document.getElementById("login").innerHTML = ""; render();
   } catch (e) { toast(e.message, true); }
 }
-document.addEventListener("click", e => {
+const wakeDrafts = new Map();
+function serverWakeWords(b) {
+  if (b.wake_pending && Array.isArray(b.wake_words_pending) && b.wake_words_pending.length) {
+    return [...b.wake_words_pending];
+  }
+  if (Array.isArray(b.wake_words) && b.wake_words.length) return [...b.wake_words];
+  return b.wake ? String(b.wake).split(/[、,，]+/).map(s => s.trim()).filter(Boolean) : [];
+}
+function draftWakeWords(b) {
+  return wakeDrafts.has(b.id) ? [...wakeDrafts.get(b.id)] : serverWakeWords(b);
+}
+function isWakeDirty(b) {
+  if (!wakeDrafts.has(b.id)) return false;
+  const a = wakeDrafts.get(b.id), c = serverWakeWords(b);
+  return a.length !== c.length || a.some((w, idx) => w !== c[idx]);
+}
+document.addEventListener("click", async e => {
   if (e.target.id === "pw-go") return login();
+  const wDel = e.target.closest("button[data-wake-del]");
+  if (wDel) {
+    const b = (data?.boards || []).find(item => item.id === wDel.dataset.dev);
+    if (!b) return;
+    const list = draftWakeWords(b);
+    if (list.length <= 1) return toast("至少保留 1 个唤醒词", true);
+    list.splice(Number(wDel.dataset.idx), 1);
+    wakeDrafts.set(b.id, list);
+    renderDevices();
+    return;
+  }
+  const wAdd = e.target.closest("button[data-wake-add]");
+  if (wAdd) {
+    const b = (data?.boards || []).find(item => item.id === wAdd.dataset.dev);
+    const input = document.getElementById(wAdd.dataset.from);
+    if (!b || !input) return;
+    const word = input.value.trim();
+    if (!/^[\u4e00-\u9fff]{2,8}$/.test(word)) return toast("唤醒词只能是 2–8 个汉字", true);
+    const list = draftWakeWords(b);
+    if (list.includes(word)) return toast(`「${word}」已经在词库里了`, true);
+    if (list.length >= 5) return toast("最多支持 5 个板端唤醒词，请先删除一个", true);
+    list.push(word);
+    wakeDrafts.set(b.id, list);
+    input.value = "";
+    renderDevices();
+    return;
+  }
+  const wReset = e.target.closest("button[data-wake-reset]");
+  if (wReset) {
+    wakeDrafts.delete(wReset.dataset.dev);
+    renderDevices();
+    return;
+  }
+  const wSave = e.target.closest("button[data-wake-save]");
+  if (wSave) {
+    const b = (data?.boards || []).find(item => item.id === wSave.dataset.dev);
+    if (!b) return;
+    const list = draftWakeWords(b);
+    if (!list.length) return toast("至少保留 1 个唤醒词", true);
+    if (!confirm(`将${b.name}的唤醒词更新为「${list.join("、")}」？板子会重启并下载资源包，下载时不要断电。`)) return;
+    try {
+      const res = await post("/gateway/api/control", { action: "board_wake_word", device: b.id, value: list });
+      wakeDrafts.delete(b.id);
+      toast(res.message);
+      refresh();
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
   const b = e.target.closest("button[data-act]"); if (!b) return;  // sliders act on "change"
   // "说一句话": the text comes from the box next to the button
   let value = b.dataset.from ? document.getElementById(b.dataset.from).value : b.dataset.val;
@@ -587,12 +658,23 @@ function boardControls(b, i) {
     </div>
     <p class="note">默认关闭：让机器人双眼保持干净；想看语音识别准确度可去「最近的话」或临时切到「仅显示识别」。OTA 进度、配网与报错等系统提示不受影响。</p>
     ${b.wake_edit_error ? `<h4>唤醒词</h4><p class="note">${esc(b.wake_edit_error)}</p>`
-    : tools.has("self.assets.set_download_url") ? `<h4>唤醒词</h4>
-    <div class="say"><input id="wake-${esc(b.id).replace(/\W/g, "")}" data-keep value="${esc(b.wake || "")}" placeholder="中文，2–8 个字，比如 你好悟空" ${off ? "disabled" : ""}>
-      <button class="btn danger" data-act="board_wake_word" data-dev="${esc(b.id)}" data-from="wake-${esc(b.id).replace(/\W/g, "")}"
-        data-ask="改${esc(b.name)}的唤醒词？板子会重启，开机下载唤醒词资源包，下载时不要断电。" ${off ? "disabled" : ""}>保存并重启</button></div>
-    <p class="note">${b.wake_pending ? `<b>「${esc(b.wake)}」已发给板子，等它重启、下载资源包后生效</b>（屏幕上有进度）；用新唤醒词叫醒一次后这行提示消失。`
-      : "只能是中文（2–8 个字，4–6 个字最好）。板子重启、下载资源包后生效，不用刷固件。"}</p>` : ""}`;
+    : tools.has("self.assets.set_download_url") ? (() => {
+      const words = draftWakeWords(b), dirty = isWakeDirty(b), safeId = esc(b.id).replace(/\W/g, "");
+      return `<h4>唤醒词（${words.length} / 5）</h4>
+    <div class="wake-chips">
+      ${words.length ? words.map((w, idx) => `<span class="wake-chip">${esc(w)}<button type="button" title="删除「${esc(w)}」" data-wake-del data-dev="${esc(b.id)}" data-idx="${idx}" ${(off || words.length <= 1) ? "disabled" : ""}>×</button></span>`).join("")
+        : `<span class="note">暂未读取到唤醒词</span>`}
+    </div>
+    <div class="say"><input id="wake-add-${safeId}" data-keep placeholder="新增中文唤醒词（2–8 个字，如 你好悟空）" ${(off || words.length >= 5) ? "disabled" : ""}>
+      <button type="button" class="btn" data-wake-add data-dev="${esc(b.id)}" data-from="wake-add-${safeId}" ${(off || words.length >= 5) ? "disabled" : ""}>添加</button></div>
+    <div class="btns">
+      <button type="button" class="btn danger" data-wake-save data-dev="${esc(b.id)}" ${(off || !words.length) ? "disabled" : ""}>保存并重启</button>
+      ${dirty ? `<button type="button" class="btn" data-wake-reset data-dev="${esc(b.id)}">撤销修改</button>` : ""}
+    </div>
+    <p class="note">${dirty ? `<b>有未保存修改</b>（共 ${words.length} 个词），点击「保存并重启」后一次性写入板子资源包。`
+      : b.wake_pending ? `<b>「${esc(b.wake)}」已发给板子，等它重启、下载资源包后生效</b>（屏幕上有进度）；用新唤醒词叫醒一次后这行提示消失。`
+      : "可点标签上的 × 删除多余唤醒词（至少保留 1 个），支持 1–5 个中文词（每词 2–8 字）。改完点「保存并重启」，板子重启下载资源包后生效，不用刷固件。"}</p>`;
+    })() : ""}`;
 }
 const kv = rows => `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v ?? "—"}</dd>`).join("")}</dl>`;
 // Redrawing keeps what is typed into the text boxes (wake words, call names, "说一句话") and where the
