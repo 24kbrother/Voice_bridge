@@ -212,7 +212,7 @@ class XiaoaiServer:
             return
 
         async def handler(request):
-            from core.gateway import control, settings as saved, voice_pairing, wake_assets
+            from core.gateway import board_tools, control, settings as saved, voice_pairing, wake_assets
 
             supplied = request.headers.get("Authorization", "")
             if not secrets.compare_digest(supplied.encode(), f"Bearer {secret}".encode()):
@@ -233,17 +233,36 @@ class XiaoaiServer:
                                    else None)
                     wake = board.get("reported_wake") if is_board else None
                     words_out = list(board_words) if board_words else ([wake] if wake else [])
+                    tools_list = (board.get("info") or {}).get("tools") or []
+                    has_hot_wake = is_board and any(
+                        (t.get("name") if isinstance(t, dict) else t) == "self.wake_words.set"
+                        for t in tools_list
+                    )
+                    if has_hot_wake and not words_out and conn is not None:
+                        try:
+                            res = await board_tools.call_board_tool(conn, "self.wake_words.get", {}, timeout=2)
+                            parsed = board_tools.tool_json(res)
+                            if isinstance(parsed, dict) and isinstance(parsed.get("words"), list):
+                                fetched = [str(w).strip() for w in parsed["words"] if str(w).strip()]
+                                if fetched:
+                                    words_out = fetched
+                                    board_rec = status._boards.setdefault(device_id, {})
+                                    board_rec["wake_words"] = list(fetched)
+                                    board_rec["reported_wake"] = fetched[0]
+                                    status._save()
+                        except RuntimeError:
+                            pass
                     resource, _ = wake_assets.package_assets(
                         wake_assets.firmware_root(self.config), board.get("type", ""),
                         board.get("version", ""), board.get("name", ""),
-                    ) if is_board else (None, None)
+                    ) if (is_board and not has_hot_wake) else (None, None)
                     devices.append({
                         "voiceDeviceId": record["voiceDeviceId"],
                         "label": (board.get("name") or board.get("type") or "ESP32") if is_board else "OH2P",
                         "source": "board" if is_board else "gateway",
                         "online": conn is not None if is_board else device_id in speaker_control.speakers,
                         "words": words_out if is_board else [],
-                        "editable": resource is not None,
+                        "editable": (resource is not None) or has_hot_wake,
                         "pendingWord": board.get("wake_new") if is_board else None,
                     })
                 return web.json_response(self.wake_word_state() | {"devices": devices})

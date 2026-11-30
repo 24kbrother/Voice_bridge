@@ -10,7 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from core.gateway import admin_password, control, firmware, flow, modules, settings, status, tasks, voice_pairing, wake_assets
+from core.gateway import admin_password, board_tools, control, firmware, flow, modules, settings, status, tasks, voice_pairing, wake_assets
 from core.gateway.xiaoai import control as speaker_control, flash_job as speaker_flash, setup as speaker_setup
 
 PAGE = Path(__file__).with_name("page.html")
@@ -70,6 +70,26 @@ class GatewayPageHandler:
                     words = [w.strip() for w in fallback.split("、") if w.strip()] if fallback else []
                 raw_pending = raw.get("wake_words_new")
                 pending = [str(w).strip() for w in raw_pending if str(w).strip()] if isinstance(raw_pending, list) else []
+                tools_list = (board.get("info") or {}).get("tools") or []
+                has_hot_wake = any((t.get("name") if isinstance(t, dict) else t) == "self.wake_words.set" for t in tools_list)
+                if has_hot_wake:
+                    board["wake_hot_reload"] = True
+                    if not words and board.get("online") and full_id:
+                        conn, _ = _board_conn(full_id)
+                        if conn is not None:
+                            try:
+                                res = await board_tools.call_board_tool(conn, "self.wake_words.get", {}, timeout=2)
+                                data = board_tools.tool_json(res)
+                                if isinstance(data, dict) and isinstance(data.get("words"), list):
+                                    fetched = [str(w).strip() for w in data["words"] if str(w).strip()]
+                                    if fetched:
+                                        words = fetched
+                                        raw_rec = status._boards.setdefault(full_id, {})
+                                        raw_rec["wake_words"] = list(fetched)
+                                        raw_rec["reported_wake"] = fetched[0]
+                                        status._save()
+                            except RuntimeError:
+                                pass
                 board["wake_words"] = words
                 board["wake_words_pending"] = pending
                 if board.get("wake_pending") and pending:

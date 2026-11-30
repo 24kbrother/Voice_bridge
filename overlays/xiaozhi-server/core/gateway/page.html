@@ -592,7 +592,11 @@ document.addEventListener("click", async e => {
     if (!b) return;
     const list = draftWakeWords(b);
     if (!list.length) return toast("至少保留 1 个唤醒词", true);
-    if (!confirm(`将${b.name}的唤醒词更新为「${list.join("、")}」？板子会重启并下载资源包，下载时不要断电。`)) return;
+    const hotWake = Boolean(b.wake_hot_reload) || new Set((b.info?.tools || []).map(t => t.name)).has("self.wake_words.set");
+    const confirmMsg = hotWake
+      ? `将${b.name}的唤醒词更新为「${list.join("、")}」？（立即热生效，无需重启）`
+      : `将${b.name}的唤醒词更新为「${list.join("、")}」？板子会重启并下载资源包，下载时不要断电。`;
+    if (!confirm(confirmMsg)) return;
     try {
       const res = await post("/gateway/api/control", { action: "board_wake_word", device: b.id, value: list });
       wakeDrafts.delete(b.id);
@@ -611,7 +615,25 @@ document.addEventListener("click", async e => {
   if (b.dataset.agent) value = { agent: b.dataset.agent, names: value };  // 呼名：哪个 AI 的
   act(b.dataset.act, b.dataset.dev, value, b.dataset.ask);
 });
+let isComposing = false, pendingDevicesRender = false;
+function isEditingDevicesInput() {
+  if (isComposing) return true;
+  const active = document.activeElement;
+  return Boolean(active && active.matches("#devices input:not([type=range]):not([type=checkbox]):not([type=radio]), #devices textarea, #devices select"));
+}
+document.addEventListener("compositionstart", () => { isComposing = true; });
+document.addEventListener("compositionend", () => { isComposing = false; });
+document.addEventListener("focusout", e => {
+  if (!e.target?.closest?.("#devices")) return;
+  setTimeout(() => {
+    if (pendingDevicesRender && !isEditingDevicesInput() && data) {
+      pendingDevicesRender = false;
+      renderDevices();
+    }
+  }, 0);
+});
 document.addEventListener("keydown", e => {
+  if (e.isComposing || isComposing || e.keyCode === 229) return;
   if (e.target.id === "pw" && e.key === "Enter") login();
   if (e.target.matches("input[data-keep]") && e.key === "Enter") e.target.nextElementSibling?.click();
 });
@@ -658,22 +680,25 @@ function boardControls(b, i) {
     </div>
     <p class="note">默认关闭：让机器人双眼保持干净；想看语音识别准确度可去「最近的话」或临时切到「仅显示识别」。OTA 进度、配网与报错等系统提示不受影响。</p>
     ${b.wake_edit_error ? `<h4>唤醒词</h4><p class="note">${esc(b.wake_edit_error)}</p>`
-    : tools.has("self.assets.set_download_url") ? (() => {
+    : (tools.has("self.assets.set_download_url") || tools.has("self.wake_words.set")) ? (() => {
       const words = draftWakeWords(b), dirty = isWakeDirty(b), safeId = esc(b.id).replace(/\W/g, "");
+      const hotWake = tools.has("self.wake_words.set");
       return `<h4>唤醒词（${words.length} / 5）</h4>
     <div class="wake-chips">
       ${words.length ? words.map((w, idx) => `<span class="wake-chip">${esc(w)}<button type="button" title="删除「${esc(w)}」" data-wake-del data-dev="${esc(b.id)}" data-idx="${idx}" ${(off || words.length <= 1) ? "disabled" : ""}>×</button></span>`).join("")
         : `<span class="note">暂未读取到唤醒词</span>`}
     </div>
-    <div class="say"><input id="wake-add-${safeId}" data-keep placeholder="新增中文唤醒词（2–8 个字，如 你好悟空）" ${(off || words.length >= 5) ? "disabled" : ""}>
+    <div class="say"><input id="wake-add-${safeId}" data-keep placeholder="新增中文唤醒词（2–8 个字，如 尼克斯）" ${(off || words.length >= 5) ? "disabled" : ""}>
       <button type="button" class="btn" data-wake-add data-dev="${esc(b.id)}" data-from="wake-add-${safeId}" ${(off || words.length >= 5) ? "disabled" : ""}>添加</button></div>
     <div class="btns">
-      <button type="button" class="btn danger" data-wake-save data-dev="${esc(b.id)}" ${(off || !words.length) ? "disabled" : ""}>保存并重启</button>
+      <button type="button" class="btn ${hotWake ? "on" : "danger"}" data-wake-save data-dev="${esc(b.id)}" ${(off || !words.length) ? "disabled" : ""}>${hotWake ? "保存唤醒词" : "保存并重启"}</button>
       ${dirty ? `<button type="button" class="btn" data-wake-reset data-dev="${esc(b.id)}">撤销修改</button>` : ""}
     </div>
-    <p class="note">${dirty ? `<b>有未保存修改</b>（共 ${words.length} 个词），点击「保存并重启」后一次性写入板子资源包。`
+    <p class="note">${dirty ? `<b>有未保存修改</b>（共 ${words.length} 个词），点击「${hotWake ? "保存唤醒词" : "保存并重启"}」后${hotWake ? "立即热生效" : "一次性写入板子资源包"}。`
       : b.wake_pending ? `<b>「${esc(b.wake)}」已发给板子，等它重启、下载资源包后生效</b>（屏幕上有进度）；用新唤醒词叫醒一次后这行提示消失。`
-      : "可点标签上的 × 删除多余唤醒词（至少保留 1 个），支持 1–5 个中文词（每词 2–8 字）。改完点「保存并重启」，板子重启下载资源包后生效，不用刷固件。"}</p>`;
+      : hotWake
+        ? "可点标签上的 × 删除多余唤醒词（至少保留 1 个），支持 1–5 个中文词（每词 2–8 字）。点击「保存唤醒词」秒级热生效，无需重启。"
+        : "可点标签上的 × 删除多余唤醒词（至少保留 1 个），支持 1–5 个中文词（每词 2–8 字）。改完点「保存并重启」，板子重启下载资源包后生效，不用刷固件。"}</p>`;
     })() : ""}`;
 }
 const kv = rows => `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v ?? "—"}</dd>`).join("")}</dl>`;
@@ -1048,8 +1073,16 @@ function renderLog() {
 }
 function render() {
   renderNav(); renderStats(); renderBoards(); renderModules(); renderLog(); renderTasks(); renderFlow(); renderLogin(); renderAdminPassword(); renderAgPairing();
-  // Only a slider stops the redraw (it would jump back while being dragged); typed text is kept (keepTyping)
-  if (Date.now() > busyUntil && !document.querySelector("#devices input[type=range]:active, #music input[type=range]:active")) { renderDevices(); renderMusic(); }
+  // Pause #devices DOM redraws while dragging a slider or typing / composing Chinese IME
+  if (Date.now() > busyUntil && !document.querySelector("#devices input[type=range]:active, #music input[type=range]:active")) {
+    if (isEditingDevicesInput()) {
+      pendingDevicesRender = true;
+    } else {
+      pendingDevicesRender = false;
+      renderDevices();
+    }
+    renderMusic();
+  }
 }
 
 async function refresh() {

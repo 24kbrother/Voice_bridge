@@ -258,6 +258,49 @@ async def settings_action(config, action, value) -> dict:
     return {"message": message}
 
 
+_KWS_PPINYIN_TOKENS = frozenset({
+    "A", "B", "S", "I", "f", "ù", "ǔ", "zh", "y", "ī", "sh", "ēng", "uè", "p", "iàn",
+    "K", "L", "P", "R", "T", "M", "j", "W", "q", "s", "ān", "b", "ā", "l", "íng", "iǔ",
+    "ch", "ǐ", "ì", "èr", "w", "r", "án", "én", "ó", "g", "uǎn", "c", "āng", "ǎn", "x",
+    "iān", "ōng", "àng", "òng", "d", "ài", "iù", "ìng", "ū", "m", "àn", "ǎ", "í", "z",
+    "k", "ǒu", "ūn", "uó", "èng", "òu", "ú", "éng", "à", "iào", "āo", "ào", "h", "uáng",
+    "t", "iáo", "è", "iǎn", "er", "n", "èi", "ǐng", "uā", "ēi", "ǎo", "iú", "uàng", "uí",
+    "ǜ", "āi", "óu", "ià", "ǎng", "īn", "uà", "uǐ", "ái", "ò", "ēn", "óng", "uàn", "é",
+    "ìn", "ùn", "uò", "ún", "uì", "uān", "ǐn", "iāo", "ōu", "uán", "iǎo", "á", "ér",
+    "èn", "C", "D", "E", "O", "N", "Z", "ěi", "ián", "ēn", "iā", "ǚ", "áng", "iě",
+    "ǒng", "éi", "iāng", "J", "V", "ín", "ié", "īng", "ō", "ěr", "F", "ué", "iǎng",
+    "uō", "G", "ǎi", "ěn", "H", "en", "X", "i", "ǒ", "uǒ", "iè", "iū", "U", "iàng",
+    "uāng", "uá", "Q", "ě", "e", "iǎ", "iáng", "Y", "○", "iē", "uī", "ěng", "uài",
+    "áo", "a", "ou", "ǔn", "uái", "uāi", "ióng", "ei", "ń", "iá", "iōng", "üè", "uē",
+    "uǎng", "uǎ", "o", "uǎi", "uě", "ǘ", "uo", "iǒng", "ang", "ia", "u", "üě",
+})
+
+
+def _supports_hot_wake_words(board: dict) -> bool:
+    tools = (board.get("info") or {}).get("tools") or []
+    return any((t.get("name") if isinstance(t, dict) else t) == "self.wake_words.set" for t in tools)
+
+
+def _chinese_to_ppinyin(text: str) -> str:
+    from pypinyin import Style, pinyin
+
+    initials = [x[0] for x in pinyin(text, style=Style.INITIALS, strict=False)]
+    finals = [x[0] for x in pinyin(text, style=Style.FINALS_TONE, strict=False)]
+    parts = []
+    for ini, fin in zip(initials, finals):
+        if ini:
+            if ini not in _KWS_PPINYIN_TOKENS:
+                raise ControlError(f"「{text}」包含离线模型不支持的声母：{ini}")
+            parts.append(ini)
+        if fin:
+            if fin not in _KWS_PPINYIN_TOKENS:
+                raise ControlError(f"「{text}」包含离线模型不支持的韵母：{fin}")
+            parts.append(fin)
+    if not parts:
+        raise ControlError(f"「{text}」无法转为离线唤醒音素")
+    return " ".join(parts)
+
+
 async def board_wake_word(config, conn, value, reboot_delay: float = 0.0) -> dict:
     """G8b step 5: new wake word(s) for this board, from the page. Same as tools/wake_word.py: the
     resource package of the board's firmware version gets the new words, the board reboots and downloads it."""
@@ -275,6 +318,35 @@ async def board_wake_word(config, conn, value, reboot_delay: float = 0.0) -> dic
             raise ControlError(f"「{text}」{reason}")
         entries.append((text, command))
     board = status._boards.get(conn.device_id, {})
+    if _supports_hot_wake_words(board):
+        hot_entries = [{"text": text, "tokens": _chinese_to_ppinyin(text)} for text in words]
+        try:
+            raw_res = await board_tools.call_board_tool(
+                conn,
+                "self.wake_words.set",
+                {"words": words, "entries": hot_entries},
+                timeout=25,
+            )
+        except RuntimeError as e:
+            raise ControlError(f"没改成：{e}") from None
+        parsed = board_tools.tool_json(raw_res)
+        if not isinstance(parsed, dict) or not parsed.get("success"):
+            err = parsed.get("error") if isinstance(parsed, dict) else None
+            raise ControlError(f"没改成：{err or '板端热更新失败'}")
+        board = status._boards.setdefault(conn.device_id, {})
+        board["wake_words"] = list(words)
+        board["wake"] = "、".join(words)
+        board["reported_wake"] = words[0]
+        board.pop("wake_words_new", None)
+        board.pop("wake_new", None)
+        status._save()
+        label = "、".join(words)
+        return {
+            "message": f"唤醒词已热更新为「{label}」，无需重启，马上可用。",
+            "words": words,
+            "hot_reload": True,
+        }
+
     source, reason = wake_assets.package_assets(wake_assets.firmware_root(config), board.get("type", ""),
                                                 board.get("version", ""), board.get("name", ""))
     if reason:
