@@ -15,6 +15,7 @@ import opuslib_next
 import numpy as np
 
 from core.utils.util import (
+    audio_to_data_stream,
     extract_json_from_string,
     check_vad_update,
     check_asr_update,
@@ -29,6 +30,7 @@ from core.utils.modules_initialize import (
     initialize_asr,
 )
 from core.handle.reportHandle import report, enqueue_tool_report
+from core.providers.llm.aura.aura import LLMProvider as AuraLLMProvider, SUCCESS_EARCON
 from core.providers.tts.default import DefaultTTS
 from concurrent.futures import ThreadPoolExecutor
 from core.utils.dialogue import Message, Dialogue
@@ -1077,11 +1079,10 @@ class ConnectionHandler:
         if query is not None:
             self.logger.bind(tag=TAG).info(f"大模型收到用户消息: {query}")
 
-        # 为最顶层时新建会话ID和发送FIRST请求
-        if depth == 0:
-            current_sentence_id = str(uuid.uuid4().hex)
-            self.sentence_id = current_sentence_id  # 更新共享属性
-            self.dialogue.put(Message(role="user", content=query))
+        # Aura may return a local acknowledgement instead of speech.
+        deferred_tts_start = depth == 0 and isinstance(self.llm, AuraLLMProvider)
+
+        def start_tts():
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=current_sentence_id,
@@ -1089,8 +1090,14 @@ class ConnectionHandler:
                     content_type=ContentType.ACTION,
                 )
             )
+
+        if depth == 0:
+            current_sentence_id = str(uuid.uuid4().hex)
+            self.sentence_id = current_sentence_id
+            self.dialogue.put(Message(role="user", content=query))
+            if not deferred_tts_start:
+                start_tts()
         else:
-            # 递归调用时，使用当前的sentence_id
             current_sentence_id = self.sentence_id
 
         # 设置最大递归深度，避免无限循环，可根据实际需求调整
@@ -1178,6 +1185,24 @@ class ConnectionHandler:
             for response in llm_responses:
                 if self.client_abort:
                     break
+                if deferred_tts_start:
+                    if response == SUCCESS_EARCON:
+                        frames = []
+                        audio_to_data_stream(
+                            "/opt/speaker-audio/success.mp3",
+                            is_opus=self.audio_format != "pcm",
+                            callback=frames.append,
+                            sample_rate=self.sample_rate,
+                        )
+                        self.tts.tts_audio_queue.put(
+                            (SentenceType.FIRST, frames, None, current_sentence_id)
+                        )
+                        self.tts.tts_audio_queue.put(
+                            (SentenceType.LAST, [], None, current_sentence_id)
+                        )
+                        return True
+                    start_tts()
+                    deferred_tts_start = False
                 if self.intent_type == "function_call" and functions is not None:
                     content, tools_call = response
                     if "content" in response:
@@ -1242,6 +1267,8 @@ class ConnectionHandler:
                         )
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"LLM stream processing error: {e}")
+            if deferred_tts_start:
+                start_tts()
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=current_sentence_id,
@@ -1400,6 +1427,8 @@ class ConnectionHandler:
             self.dialogue.put(Message(role="assistant", content=text_buff))
 
         if depth == 0:
+            if deferred_tts_start:
+                start_tts()
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=current_sentence_id,
