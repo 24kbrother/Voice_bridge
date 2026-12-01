@@ -10,7 +10,7 @@
 1. **线材与连接**：使用**可传输数据的 Type-C 数据线**直插 Mac，**不要经过扩展坞/转接头**。
 2. **固件与参考**：
    - 原厂固件：`AI_Speaker/firmware/mico_all_616cd9d93_1.62.2.bin`（SHA-256: `08c6c0c5e7dfd3de59a7e37b4709ad90ab84e8025c799a642730e97ef53c0eba`）
-   - 上游刷机说明：`AI_Speaker/zongzhu-bot/zongzhu-speaker/README.md`
+   - 上游刷机说明：`AI_Speaker/aura_voice_bridge/oh2p-speaker/README.md`
 3. **工具环境**：在工作室 Mac 原生运行悟空语音/宗主网关页面，使用「给小米音箱刷补丁固件」功能（Docker 容器内无法访问本机 USB，已自动禁用）。
 
 ---
@@ -26,7 +26,7 @@
    - 音箱断电，用 Type-C 数据线连接 Mac 与音箱；
    - 按住音箱顶部按键同时插上电源，待页面/工具识别到晶晨设备后松开。
 3. **只读备份与单侧写入**：
-   - 先只读备份原厂 6 个分区（`bootloader`、`tpl`、`boot0`、`boot1`、`system0`、`system1`）至工作室归档目录 `zongzhu-speaker/work/backup-oh2p-1.62.2/<SN>/`，记录校验值；
+   - 先只读备份原厂 6 个分区（`bootloader`、`tpl`、`boot0`、`boot1`、`system0`、`system1`）至工作室归档目录 `oh2p-speaker/work/backup-oh2p-1.62.2/<SN>/`，记录校验值；
    - 仅向**非原厂槽位（`boot0` / `system0`）**写入官方内核与补丁 rootfs，**保留原厂 `boot1` / `system1` 作为回退槽位**；
    - 必须通过逐字节读回校验后，才保存启动参数为 `boot0`。
 4. **冷启动顺序（关键防误判）**：
