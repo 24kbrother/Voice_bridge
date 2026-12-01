@@ -11,6 +11,7 @@ from core.gateway import voice_pairing
 from core.providers.llm.base import LLMProviderBase
 
 SUCCESS_EARCON = "播放操作成功提示音"
+END_CONVERSATION = object()
 
 
 @dataclass
@@ -50,7 +51,7 @@ class LLMProvider(LLMProviderBase):
 
         return remove
 
-    def response_for_device(self, session_id, dialogue, device_id, client_id):
+    def response_for_device(self, session_id, dialogue, device_id, client_id, *, end_conversation=False):
         pairing = voice_pairing.binding(device_id)
         if not pairing:
             yield from self.response(session_id, dialogue)
@@ -58,7 +59,8 @@ class LLMProvider(LLMProviderBase):
         if not client_id or pairing.get("clientId") != client_id:
             yield "语音设备身份已更改，请在悟空语音管理页重新配对。"
             return
-        yield from self.response(session_id, dialogue, board_pairing=pairing)
+        yield from self.response(session_id, dialogue, board_pairing=pairing,
+                                 board_end_conversation=end_conversation)
 
     def response(self, session_id, dialogue, **kwargs):
         message = next(
@@ -74,6 +76,7 @@ class LLMProvider(LLMProviderBase):
                 binding.turn_id = turn_id
         board_pairing = kwargs.get("board_pairing")
         pairing = binding.pairing if binding else board_pairing
+        board_end_conversation = bool(board_pairing and kwargs.get("board_end_conversation"))
         try:
             token = voice_pairing.access(pairing) if pairing else self.token_file.read_text().strip()
             if not token:
@@ -96,7 +99,8 @@ class LLMProvider(LLMProviderBase):
             request["voiceContext"] = {
                 "protocolVersion": 1, "gatewayId": pairing["voiceGatewayId"],
                 "speakerId": pairing["voiceDeviceId"], "conversationId": session_id,
-                "turnId": turn_id, "requestId": str(uuid.uuid4()), "capabilities": [],
+                "turnId": turn_id, "requestId": str(uuid.uuid4()),
+                "capabilities": ["end_conversation"] if board_end_conversation else [],
             }
         try:
             endpoint = f"{pairing['origin']}/api/v1/agent/voice-chat" if pairing else self.endpoint
@@ -138,6 +142,16 @@ class LLMProvider(LLMProviderBase):
                     return
         if board_pairing and board_pairing != voice_pairing.binding(board_pairing["sourceDeviceId"]):
             return
+        if board_end_conversation:
+            actions = result.get("terminalActions")
+            for action in actions if isinstance(actions, list) else []:
+                if (isinstance(action, dict) and action.get("type") == "end_conversation"
+                        and action.get("speakerId") == board_pairing["voiceDeviceId"]
+                        and action.get("conversationId") == session_id
+                        and action.get("turnId") == turn_id
+                        and action.get("parameters") == {"acknowledgement": "earcon"}):
+                    yield END_CONVERSATION
+                    return
         reply = result.get("reply")
         outcome = result.get("outcome")
         if outcome == "success" and (not reply or result.get("speak") is False):

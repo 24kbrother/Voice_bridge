@@ -30,7 +30,7 @@ from core.utils.modules_initialize import (
     initialize_asr,
 )
 from core.handle.reportHandle import report, enqueue_tool_report
-from core.providers.llm.aura.aura import LLMProvider as AuraLLMProvider, SUCCESS_EARCON
+from core.providers.llm.aura.aura import LLMProvider as AuraLLMProvider, END_CONVERSATION, SUCCESS_EARCON
 from core.providers.tts.default import DefaultTTS
 from concurrent.futures import ThreadPoolExecutor
 from core.utils.dialogue import Message, Dialogue
@@ -1166,8 +1166,11 @@ class ConnectionHandler:
                 )
                 device_response = getattr(self.llm, "response_for_device", None)
                 if isinstance(self.websocket, websockets.ServerConnection) and device_response:
+                    options = {}
+                    if isinstance(self.llm, AuraLLMProvider):
+                        options["end_conversation"] = (self.features or {}).get("end_conversation") is True
                     llm_responses = device_response(
-                        self.session_id, dialogue, self.device_id, self.headers.get("client-id")
+                        self.session_id, dialogue, self.device_id, self.headers.get("client-id"), **options
                     )
                 else:
                     llm_responses = self.llm.response(self.session_id, dialogue)
@@ -1185,6 +1188,11 @@ class ConnectionHandler:
             for response in llm_responses:
                 if self.client_abort:
                     break
+                if response is END_CONVERSATION:
+                    asyncio.run_coroutine_threadsafe(
+                        self._end_board_conversation(current_sentence_id), self.loop
+                    )
+                    return True
                 if deferred_tts_start:
                     if response == SUCCESS_EARCON:
                         frames = []
@@ -1622,6 +1630,17 @@ class ConnectionHandler:
                     board.pop("wake_new", None)
                     board.pop("wake_new_at", None)
                 gateway_status._save()
+
+    async def _end_board_conversation(self, sentence_id):
+        if self.client_abort or self.sentence_id != sentence_id:
+            return
+        self.client_abort = True
+        self.clear_queues()
+        await self.websocket.send(json.dumps({
+            "type": "end_conversation", "session_id": self.session_id,
+        }))
+        self.logger.bind(tag=TAG).info("Aura end_conversation delivered to voice device")
+        await self.websocket.close(code=1000)
 
     async def _board_local_intent(self, text):
         if isinstance(text, str) and text.lstrip().startswith("{"):
