@@ -27,7 +27,7 @@ COPY deploy/.staging/backend.config.yaml /zongzhu-repo/examples/backend.config.y
 COPY deploy/.staging/config.yaml /zongzhu-repo/xiaozhi-esp32-server/main/xiaozhi-server/config.yaml
 COPY upstream/deploy/docker/zongzhu_docker.py /zongzhu-repo/deploy/docker/zongzhu_docker.py
 
-# 音箱端 Client 与开机脚本（由 deploy/build.sh 从 AI_Speaker/zongzhu-bot 暂存并校验 SHA-256）
+# 音箱端 Client 与开机脚本（由 deploy/build.sh 从 AI_Speaker/aura_voice_bridge 暂存并校验 SHA-256）
 COPY deploy/.staging/client /zongzhu-repo/zongzhu-speaker/client/bin/client
 COPY deploy/.staging/init.sh /zongzhu-repo/zongzhu-speaker/client/init.sh
 COPY deploy/.staging/snakers4_silero-vad /zongzhu-repo/xiaozhi-esp32-server/main/xiaozhi-server/models/snakers4_silero-vad

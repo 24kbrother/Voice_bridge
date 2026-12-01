@@ -14,10 +14,11 @@ IMAGE_NAME="${VOICE_IMAGE_NAME:-voice-bridge:${TAG}}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-CLIENT_SRC_DIR="${VOICE_CLIENT_SRC_DIR:-/Users/24k/Gemini_Projects/AI_Speaker/zongzhu-bot/zongzhu-speaker/client}"
-BACKEND_CFG_SRC="${VOICE_BACKEND_CFG_SRC:-/Users/24k/Gemini_Projects/AI_Speaker/zongzhu-bot/examples/backend.config.yaml}"
-DEFAULT_CFG_SRC="${VOICE_DEFAULT_CFG_SRC:-/Users/24k/Gemini_Projects/AI_Speaker/zongzhu-bot/xiaozhi-esp32-server/main/xiaozhi-server/config.yaml}"
-SILERO_VAD_SRC="${VOICE_SILERO_VAD_SRC:-/Users/24k/Gemini_Projects/AI_Speaker/zongzhu-bot/xiaozhi-esp32-server/main/xiaozhi-server/models/snakers4_silero-vad}"
+SOURCE_ROOT="${VOICE_SOURCE_ROOT:-${REPO_ROOT}/../../AI_Speaker/aura_voice_bridge}"
+CLIENT_SRC_DIR="${VOICE_CLIENT_SRC_DIR:-${SOURCE_ROOT}/zongzhu-speaker/client}"
+BACKEND_CFG_SRC="${VOICE_BACKEND_CFG_SRC:-${SOURCE_ROOT}/examples/backend.config.yaml}"
+DEFAULT_CFG_SRC="${VOICE_DEFAULT_CFG_SRC:-${SOURCE_ROOT}/xiaozhi-esp32-server/main/xiaozhi-server/config.yaml}"
+SILERO_VAD_SRC="${VOICE_SILERO_VAD_SRC:-${SOURCE_ROOT}/xiaozhi-esp32-server/main/xiaozhi-server/models/snakers4_silero-vad}"
 EXPECTED_CLIENT_SHA256="ec2a78a80d3ea71b8df584526a332b1872fc65aecd15f89aaee7b96ccb7101bd"
 
 if [[ "${TAG}" == "latest" ]]; then
