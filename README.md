@@ -9,3 +9,11 @@
 - `deploy/Dockerfile.overlay` 将生效覆盖应用到指定 OH2P 基础镜像。
 
 详见 [同步和重建说明](docs/BASELINE.md)。
+
+## 开发文档
+
+以下交接记录和操作手册对应 [`feature/rbac-oh2p`](https://github.com/24kbrother/Voice_bridge/tree/feature/rbac-oh2p) 的开发版本。文档中的构建、安装与接入步骤以该分支的脚本和功能为准。
+
+- [悟空语音与 Aura Grid Pro 开发交接](docs/2026-11-21-voice-ag-handoff.md)
+- [悟空语音一键部署改造交接](docs/2026-11-23-install-handoff.md)
+- [工作室小爱音箱 Pro 刷机与出厂登记 SOP](docs/工作室刷机SOP.md)
