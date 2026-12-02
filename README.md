@@ -49,3 +49,8 @@ bash deploy/INSTALL_VOICE.sh
 - **忘记口令**：在服务器终端执行 `docker exec -it voice-bridge python3 -m core.gateway.admin_password set`。
 
 历史开发记录与踩坑见 [2026-11-21 交接](docs/2026-11-21-voice-ag-handoff.md) 与 [2026-11-23 部署改造交接](docs/2026-11-23-install-handoff.md)。
+
+## 开发与构建
+
+- [Voice_bridge 网关构建与测试机部署](docs/BUILD.md)
+- [X08A 音箱端应用](devices/x08a-display-app/README.md)
