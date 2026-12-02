@@ -2,6 +2,7 @@
 
 2026-11-02 你定：唤醒词、呼名在网关页面上改，不让人去手改 .config.yaml。页面上改过的值比配置文件优先；
 没改过的照旧用配置文件（再没有就用代码里的默认值）。现在有：
+- "speaker_follow_up": bool                小米音箱播报后是否续听（gateway.xiaoai.follow_up）
 - "speaker_wake_words": [词, ...]          小米音箱的唤醒词（gateway.xiaoai.wake_words）
 - "call_names": {AI 模块名: [称呼, ...]}   每个 AI 的呼名（gateway.call_names）
 Written atomically, like agent_store.py.
@@ -16,6 +17,8 @@ from pathlib import Path
 PATH = Path("data") / "gateway_settings.json"  # relative to the server directory, like .config.yaml
 MAX_WORDS = 10
 MAX_LENGTH = 20
+SUBTITLE_MODES = ("off", "asr", "all")
+DEFAULT_SUBTITLE_MODE = "off"
 # A wake word or call name: Chinese characters, letters, digits and spaces
 _WORD = re.compile(r"^[一-鿿A-Za-z0-9 ]+$")
 
@@ -51,6 +54,41 @@ def _write_all(data: dict) -> None:
 def get(key, default=None):
     with _lock:
         return _read_all().get(key, default)
+
+
+def speaker_follow_up(config):
+    configured = (config.get("gateway") or {}).get("xiaoai") or {}
+    return get("speaker_follow_up", configured.get("follow_up")) is True
+
+
+def board_subtitle_mode(device_id=None) -> str:
+    """Per-board screen subtitle mode ('off', 'asr', 'all'), defaulting to 'off'."""
+    with _lock:
+        data = _read_all()
+        modes = data.get("board_subtitle_modes")
+        mode = modes.get(device_id) if isinstance(modes, dict) and device_id else None
+        if mode not in SUBTITLE_MODES:
+            mode = data.get("board_subtitle_mode", DEFAULT_SUBTITLE_MODE)
+        return mode if mode in SUBTITLE_MODES else DEFAULT_SUBTITLE_MODE
+
+
+def set_board_subtitle_mode(device_id: str, mode) -> str:
+    """Validate and atomically store a board's screen subtitle mode."""
+    normalized = str(mode or "").strip().lower()
+    if normalized not in SUBTITLE_MODES:
+        raise SettingError("字幕模式只能是 off、asr 或 all")
+    with _lock:
+        data = _read_all()
+        modes = data.get("board_subtitle_modes")
+        if not isinstance(modes, dict):
+            modes = {}
+        if device_id:
+            modes[device_id] = normalized
+            data["board_subtitle_modes"] = modes
+        else:
+            data["board_subtitle_mode"] = normalized
+        _write_all(data)
+    return normalized
 
 
 def put(key, value) -> None:

@@ -4,13 +4,13 @@ from pathlib import Path
 
 import yaml
 
-config_path = Path("/zongzhu/data/.config.yaml")
+config_path = Path("/data/voice-bridge/data/.config.yaml")
 config = yaml.safe_load(config_path.read_text())
 config["selected_module"]["LLM"] = "AuraGrid"
 config["LLM"]["AuraGrid"] = {
     "type": "aura",
     "origin": "http://10.0.0.7:8125",
-    "token_file": "/zongzhu/private/aura-grid-token",
+    "token_file": "/data/voice-bridge/private/aura-grid-token",
 }
 config["grok_bot"]["enabled"] = False
 config["gateway"].update({"agent": "", "skills": []})

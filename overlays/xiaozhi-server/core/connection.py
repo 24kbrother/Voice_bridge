@@ -15,10 +15,12 @@ import opuslib_next
 import numpy as np
 
 from core.utils.util import (
+    audio_to_data_stream,
     extract_json_from_string,
     check_vad_update,
     check_asr_update,
     filter_sensitive_info,
+    remove_punctuation_and_length,
 )
 from typing import Dict, Any
 from collections import deque
@@ -28,6 +30,7 @@ from core.utils.modules_initialize import (
     initialize_asr,
 )
 from core.handle.reportHandle import report, enqueue_tool_report
+from core.providers.llm.aura.aura import LLMProvider as AuraLLMProvider, END_CONVERSATION, SUCCESS_EARCON
 from core.providers.tts.default import DefaultTTS
 from concurrent.futures import ThreadPoolExecutor
 from core.utils.dialogue import Message, Dialogue
@@ -51,6 +54,12 @@ from core.utils import textUtils
 TAG = __name__
 
 auto_import_modules("plugins_func.functions")
+
+
+BOARD_EXIT_COMMAND = re.compile(
+    r"(?:(?:好的?|嗯|嘿|不用了)[，,、\s]*)?(?:请)?"
+    r"(?:你?退下|结束(?:这次)?对话|不需要你了|没你(?:什么)?事了(?:[，,、\s]*你?退下)?|你休息吧|你不用管了)[吧啊呀]?"
+)
 
 
 class TTSException(RuntimeError):
@@ -116,6 +125,7 @@ class ConnectionHandler:
         # 客户端状态相关
         self.client_abort = False
         self.client_is_speaking = False
+        self.box3_silence_clock = None
         self.client_listen_mode = "auto"
         self.client_aec = False  # 是否启用了服务端AEC
 
@@ -215,11 +225,17 @@ class ConnectionHandler:
                 self.client_ip = real_ip.split(",")[0].strip()
             else:
                 self.client_ip = ws.remote_address[0]
-            self.logger.bind(tag=TAG).info(
-                f"{self.client_ip} conn - Headers: {self.headers}"
-            )
+            self.logger.bind(tag=TAG).info(f"{self.client_ip} conn - device: {self.headers.get('device-id')}")
 
             self.device_id = self.headers.get("device-id", None)
+            if isinstance(ws, websockets.ServerConnection):
+                from core.gateway import voice_pairing
+
+                voice_pairing.note_board(self.device_id, self.headers.get("client-id"))
+                self.speaker_local_intent = self._board_local_intent
+                board = gateway_status._boards.get(self.device_id, {})
+                if board.get("type") == "esp-box-3":
+                    self.box3_silence_clock = time.monotonic()
             gateway_status.connected(self)
 
             # 认证通过,继续处理
@@ -368,6 +384,8 @@ class ConnectionHandler:
         # 不需要绑定，继续处理消息
 
         if isinstance(message, str):
+            if isinstance(self.websocket, websockets.ServerConnection):
+                self._record_board_wake_word(message)
             await handleTextMessage(self, message)
         elif isinstance(message, bytes):
             if self.vad is None or self.asr is None:
@@ -1061,11 +1079,10 @@ class ConnectionHandler:
         if query is not None:
             self.logger.bind(tag=TAG).info(f"大模型收到用户消息: {query}")
 
-        # 为最顶层时新建会话ID和发送FIRST请求
-        if depth == 0:
-            current_sentence_id = str(uuid.uuid4().hex)
-            self.sentence_id = current_sentence_id  # 更新共享属性
-            self.dialogue.put(Message(role="user", content=query))
+        # Aura may return a local acknowledgement instead of speech.
+        deferred_tts_start = depth == 0 and isinstance(self.llm, AuraLLMProvider)
+
+        def start_tts():
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=current_sentence_id,
@@ -1073,8 +1090,14 @@ class ConnectionHandler:
                     content_type=ContentType.ACTION,
                 )
             )
+
+        if depth == 0:
+            current_sentence_id = str(uuid.uuid4().hex)
+            self.sentence_id = current_sentence_id
+            self.dialogue.put(Message(role="user", content=query))
+            if not deferred_tts_start:
+                start_tts()
         else:
-            # 递归调用时，使用当前的sentence_id
             current_sentence_id = self.sentence_id
 
         # 设置最大递归深度，避免无限循环，可根据实际需求调整
@@ -1138,12 +1161,19 @@ class ConnectionHandler:
                     functions=functions,
                 )
             else:
-                llm_responses = self.llm.response(
-                    self.session_id,
-                    self.dialogue.get_llm_dialogue_with_memory(
-                        memory_str, self.config.get("voiceprint", {}), speaker_for_system
-                    ),
+                dialogue = self.dialogue.get_llm_dialogue_with_memory(
+                    memory_str, self.config.get("voiceprint", {}), speaker_for_system
                 )
+                device_response = getattr(self.llm, "response_for_device", None)
+                if isinstance(self.websocket, websockets.ServerConnection) and device_response:
+                    options = {}
+                    if isinstance(self.llm, AuraLLMProvider):
+                        options["end_conversation"] = (self.features or {}).get("end_conversation") is True
+                    llm_responses = device_response(
+                        self.session_id, dialogue, self.device_id, self.headers.get("client-id"), **options
+                    )
+                else:
+                    llm_responses = self.llm.response(self.session_id, dialogue)
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"LLM 处理出错 {query}: {e}")
             return None
@@ -1158,6 +1188,29 @@ class ConnectionHandler:
             for response in llm_responses:
                 if self.client_abort:
                     break
+                if response is END_CONVERSATION:
+                    asyncio.run_coroutine_threadsafe(
+                        self._end_board_conversation(current_sentence_id), self.loop
+                    )
+                    return True
+                if deferred_tts_start:
+                    if response == SUCCESS_EARCON:
+                        frames = []
+                        audio_to_data_stream(
+                            "/opt/speaker-audio/success.mp3",
+                            is_opus=self.audio_format != "pcm",
+                            callback=frames.append,
+                            sample_rate=self.sample_rate,
+                        )
+                        self.tts.tts_audio_queue.put(
+                            (SentenceType.FIRST, frames, None, current_sentence_id)
+                        )
+                        self.tts.tts_audio_queue.put(
+                            (SentenceType.LAST, [], None, current_sentence_id)
+                        )
+                        return True
+                    start_tts()
+                    deferred_tts_start = False
                 if self.intent_type == "function_call" and functions is not None:
                     content, tools_call = response
                     if "content" in response:
@@ -1222,6 +1275,8 @@ class ConnectionHandler:
                         )
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"LLM stream processing error: {e}")
+            if deferred_tts_start:
+                start_tts()
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=current_sentence_id,
@@ -1380,6 +1435,8 @@ class ConnectionHandler:
             self.dialogue.put(Message(role="assistant", content=text_buff))
 
         if depth == 0:
+            if deferred_tts_start:
+                start_tts()
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=current_sentence_id,
@@ -1537,7 +1594,70 @@ class ConnectionHandler:
 
     def clearSpeakStatus(self):
         self.client_is_speaking = False
+        if self.box3_silence_clock is not None:
+            self.box3_silence_clock = time.monotonic()
         self.logger.bind(tag=TAG).debug(f"清除服务端讲话状态")
+
+    def _record_board_wake_word(self, message):
+        try:
+            event = json.loads(message)
+        except ValueError:
+            return
+        if not isinstance(event, dict) or event.get("type") != "listen" or event.get("state") != "detect":
+            return
+        word = event.get("text")
+        if not isinstance(word, str) or not 0 < len(word.strip()) <= 80 or word.startswith("[device_call]"):
+            return
+        from core.gateway import voice_pairing
+
+        pairing = voice_pairing.binding(self.device_id)
+        if not pairing or pairing.get("clientId") != self.headers.get("client-id"):
+            return
+        board = gateway_status._boards.get(self.device_id)
+        if board is not None:
+            word = word.strip()
+            if board.get("type") == "esp-box-3":
+                _, self.device_wake_word = remove_punctuation_and_length(word)
+            pending_words = board.get("wake_words_new") if isinstance(board.get("wake_words_new"), list) else []
+            matched_pending = (word in pending_words) or (board.get("wake_new") == word)
+            if board.get("reported_wake") != word or matched_pending:
+                board["reported_wake"] = word
+                board["wake"] = word
+                if matched_pending:
+                    if pending_words:
+                        board["wake_words"] = list(pending_words)
+                    board.pop("wake_words_new", None)
+                    board.pop("wake_new", None)
+                    board.pop("wake_new_at", None)
+                gateway_status._save()
+
+    async def _end_board_conversation(self, sentence_id):
+        if self.client_abort or self.sentence_id != sentence_id:
+            return
+        self.client_abort = True
+        self.clear_queues()
+        await self.websocket.send(json.dumps({
+            "type": "end_conversation", "session_id": self.session_id,
+        }))
+        self.logger.bind(tag=TAG).info("Aura end_conversation delivered to voice device")
+        await self.websocket.close(code=1000)
+
+    async def _board_local_intent(self, text):
+        if isinstance(text, str) and text.lstrip().startswith("{"):
+            try:
+                data = json.loads(text)
+                text = data.get("content") if isinstance(data, dict) else None
+            except ValueError:
+                return False
+        if not isinstance(text, str) or not BOARD_EXIT_COMMAND.fullmatch(text.strip(" \t\r\n。！？!?，,、；;．.")):
+            return False
+        self.client_abort = True
+        self.clear_queues()
+        self.logger.bind(tag=TAG).info("语音板结束对话，关闭音频通道")
+        # Let the WebSocket receive loop perform cleanup. Calling close() here
+        # would also tear down the ASR task that delivered the utterance.
+        await self.websocket.close(code=1000)
+        return True
 
     async def close(self, ws=None):
         """资源清理方法"""
@@ -1728,6 +1848,12 @@ class ConnectionHandler:
         """检查连接超时"""
         try:
             while not self.stop_event.is_set():
+                if (self.box3_silence_clock is not None and not self.client_is_speaking
+                        and not self.need_bind and self.client_listen_mode != "manual"
+                        and time.monotonic() - self.box3_silence_clock >= 10):
+                    self.logger.bind(tag=TAG).info("BOX-3 静默 10 秒，关闭音频通道并返回待机")
+                    await self.websocket.close(code=1000)
+                    break
                 last_activity_time = self.last_activity_time
                 if self.need_bind:
                     last_activity_time = self.first_activity_time
@@ -1749,7 +1875,7 @@ class ConnectionHandler:
                                 )
                         break
                 # 每10秒检查一次，避免过于频繁
-                await asyncio.sleep(10)
+                await asyncio.sleep(1 if self.box3_silence_clock is not None else 10)
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"超时检查任务出错: {e}")
         finally:
