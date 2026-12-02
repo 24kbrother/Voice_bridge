@@ -1,62 +1,92 @@
-# 悟空语音 · Voice_bridge
+# 悟空语音 · Voice Bridge
 
-由 OH2P 衍生的 Aura Grid Pro 语音网关。当前目录记录源码基线、悟空语音覆盖层及一键部署脚本。
+Voice Bridge 是 Aura Grid Pro 的语音网关，支持 OH2P、小米音箱 Pro 和 X08A 等设备接入。以下步骤在新主机上从 GitHub Container Registry（GHCR）安装网关。
 
-- `upstream/` 是服务器源码快照（只读保留，小智后端许可证见原路径）。
-- `overlays/xiaozhi-server/` 按镜像内的相对路径保存所有已识别的生效代码覆盖。
-- `overlays/speaker-audio/` 保存与运行中提示音校验值一致的资源。
-- `deploy/` 保存源码构建（`Dockerfile`、`build.sh`）、两套 Compose 模板以及一键安装/更新脚本（`INSTALL_VOICE.sh`、`UPDATE_VOICE.sh`）。
+## 1. 准备安装主机
 
-详见 [同步和重建说明](docs/BASELINE.md) 与 [工作室刷机 SOP](docs/工作室刷机SOP.md)。
-
-## 首次配置指南（一键部署，推荐）
-
-> **架构要求**：首发仅支持 **Linux `x86_64`（`amd64`）**（含软路由 / 迷你主机 / PVE 虚拟机 / x86 NAS）。ARM 设备用户请将悟空语音部署在局域网内的 x86_64 主机上，再通过 HTTPS 地址与 AG Pro 配对。
-
-### 1. 一键安装悟空语音
-
-在目标 `x86_64` Linux 主机终端执行：
+- 使用 **Linux x86_64**，并安装 Docker Engine、Docker Compose v2、Bash 4.4+、Git、OpenSSL、`flock`（util-linux）和 coreutils。命令示例使用 `sudo`，以 root 登录时可省略。
+- 给网关分配固定的局域网 IPv4。确保音箱能访问网关的 **TCP 4399**，管理电脑能访问网关的 **TCP 19443**。网关还需要能访问配置的 Aura Grid Pro HTTPS 地址。
+- 在线安装需要访问 `github.com`、`ghcr.io` 和语音模型下载源（默认优先 `auragrid.cn`）。当前镜像在 Docker 中约 **1.41 GB**，模型约 **300 MB**。首次安装前检查 Docker 数据盘和安装目录所在盘的剩余空间。
 
 ```bash
-sudo bash deploy/INSTALL_VOICE.sh --online '仓库/voice-bridge@sha256:<digest>'
+uname -m
+sudo docker info --format '{{.OSType}}/{{.Architecture}}'
+sudo docker compose version
+df -h / /var/lib/docker
 ```
 
-镜像引用和离线用法见 [构建与部署规范](docs/BUILD.md)。脚本会自动完成以下工作（无需手工创建 `.env`、证书或进入容器终端）：
+## 2. 登录 GHCR 并一键安装
 
-1. **环境与网卡探测**：检查 Docker / Compose 与架构，过滤虚拟网桥并引导选择音箱访问本机使用的局域网 IP，检查 `4399` / `19443` 端口占用。
-2. **AG Pro 网络自动适配**：若同机存在 Bridge 模式的 `aura-grid-pro` 容器，自动选用加入其内部网络的 Compose 模板；若为 Host 模式或异机部署，自动选用独立桥接模板。
-3. **证书自动准备**：自动为 `19443` 管理页生成自签名 HTTPS 证书（SAN 含局域网 IP）；若同机存在 AG Pro，自动尝试复制其 `ca.crt`（未找到则设为可选，不阻塞启动）。
-4. **模型校验与启动**：初始化运行目录、校验并下载 X-ASR 与 KWS 模型，启动容器并等待 `8443` 就绪。
-5. **输出一次性设置码**：安装结束时直接在终端打印 **10 分钟有效的一次性设置码**（不写日志）。
+当前版本为 **`v0.1.0-beta3`**，与 `latest` 指向同一镜像。源码仓库公开，镜像包为私有。拉取需要有镜像包读取权限的 GitHub 账号，以及具备 `read:packages` 权限的 personal access token（classic）。在下面的密码提示中输入 token。后续安装命令也使用 `sudo`，以便复用同一 Docker 登录会话。[GHCR 身份验证说明](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
 
-### 2. 设置管理口令并接入音箱
+```bash
+sudo docker login ghcr.io --username 24kbrother
+git clone --depth 1 https://github.com/24kbrother/Voice_bridge.git
+cd Voice_bridge
+```
 
-1. 浏览器打开脚本输出的 HTTPS 管理页地址（如 `https://<局域网IP>:19443/gateway`），自签证书提示时选择继续访问。
-2. 进入「设备 → 管理口令」，粘贴终端打印的一次性设置码并设置新口令（12–128 位）。
-3. 登录后在「设备 → 接入小米音箱 Pro」填入已刷 `boot0` 的音箱 IP、随机 `root` 密码，点击「装到音箱上」，约 **20–30 秒**后音箱上线（**请在路由器中为宿主机与音箱配置 DHCP 静态绑定**）。
-4. 若需要免唤醒续听，在「设备 → 小米音箱 · 连续对话」开启即可，无需重启容器。
+将 `192.168.1.20` 改成**新网关主机的局域网 IP**。部署命令使用已验收镜像的固定 digest，便于重复安装和核对版本。
 
-### 3. 配对 Aura Grid Pro
+```bash
+sudo env VOICE_NONINTERACTIVE=1 \
+  VOICE_INSTALL_DIR=/opt/voice-bridge \
+  VOICE_LAN_IP=192.168.1.20 \
+  bash deploy/INSTALL_VOICE.sh --online \
+  'ghcr.io/24kbrother/voice-bridge@sha256:ffdccba5c11befde7335e9a5399cd062b98ef942810b8ccbe930befac98bccf7'
+```
 
-1. 用管理员账号打开 AG Pro HTTPS 管理页，在「家庭成员管理 → 语音网关授权」选择一个已启用的普通成员，生成一次性配对码。
-2. 回到悟空语音「设备 → Aura Grid Pro 接入」，填入 AG 的 HTTPS 地址。若未预先挂载 `ca.crt`，可先点击「拉取 AG 证书指纹」核对 SHA-256 指纹并点击「确认信任此证书指纹」。
-3. 填入配对码并点击「配对音箱」，显示「已绑定」后唤醒音箱即可使用。
+首次安装会拉取镜像、校验并下载 ASR 与唤醒词模型、生成自签管理页证书、启动网关。安装通过后，终端会显示管理页地址和一次性设置码。若安装因网络中断失败，修复网络后重跑同一条命令。已校验的模型会复用。需要更改管理端口时，在**首次安装**的 `sudo env` 参数中加上 `VOICE_HTTPS_PORT=新端口`。
 
-## 日常更新与口令管理
+目标机无法访问 GHCR 或完全离线时，从[离线包和模型准备流程](docs/BUILD.md#准备可安装候选)开始。
 
-- **日常更新**：在安装目录执行 `sudo bash UPDATE_VOICE.sh --online '仓库/voice-bridge@sha256:<digest>'`。离线更新使用 `--offline`，回滚使用 `--rollback`。更新复用现有的配置、模型和授权，失败时尝试恢复上一镜像。
-- **修改口令**：登录 HTTPS 管理页，在「设备 → 管理口令」输入当前口令和新口令即可。
-- **忘记口令**：在服务器终端执行 `docker exec -it voice-bridge python3 -m core.gateway.admin_password set`。
+## 3. 设置口令并配对
 
-历史开发记录与踩坑见 [2026-11-21 交接](docs/2026-11-21-voice-ag-handoff.md) 与 [2026-11-23 部署改造交接](docs/2026-11-23-install-handoff.md)。
+1. 打开安装脚本打印的管理页，例如 `https://192.168.1.20:19443/gateway`。首次访问会出现自签证书提示，核对网关地址和证书后继续。
+2. 进入 Voice Bridge 的「设备 → 管理口令」，输入终端打印的一次性设置码，设置 12–128 位管理员口令。设置码有效期为 10 分钟。过期后可重跑安装命令获取新码。
+3. 登录 Aura Grid Pro 管理页，在「家庭成员管理 → 语音网关授权」选择已启用的普通成员并生成配对码。
+4. 回到 Voice Bridge 的「设备 → Aura Grid Pro 接入」，填写 AG Pro 的 HTTPS 地址和配对码。若页面要求确认 AG Pro 证书，先和管理员核对 SHA-256 指纹，再确认信任。配对完成后页面应显示「已绑定」。
+5. OH2P 或小米音箱 Pro 已完成 `boot0` 准备时，在「设备 → 接入小米音箱 Pro」填入音箱地址和设备的 SSH 口令，点击「装到音箱上」。X08A 按[设备端说明](devices/x08a-display-app/README.md)接入。
 
-## 开发与构建
+## 4. 手动验收与排查
 
-日常开发统一在本仓库。先看 [开发目录与交付约定](AGENTS.md)，再进入对应设备目录。
+在网关主机上检查容器状态和镜像 ID。此版本应显示 `running` 和 `sha256:1cbd8420d2b9c2038206926702cce5ebc5834955a4a40696afac6bebcfff0b9c`。
 
-- [Voice_bridge 网关构建与测试机部署](docs/BUILD.md)
-- [X08A 音箱端应用](devices/x08a-display-app/README.md)
-- [OH2P 音箱端](devices/oh2p-speaker/README.md) · [开发归档](devices/oh2p-speaker/docs/archive/)
-- [ESP32-S3-BOX-3 固件](devices/esp32-s3-box3/README.md)
+```bash
+sudo docker inspect --format '{{.State.Status}} {{.Image}}' voice-bridge
+sudo docker logs --tail 100 voice-bridge
+```
 
-网关镜像的 OH2P 客户端二进制和配置模板仍由 [构建说明](docs/BUILD.md) 中的工具箱路径提供。
+- 登录管理页并确认 Aura Grid Pro 显示「已绑定」。
+- 用已接入的设备完成一次**唤醒 → 识别 → Aura 回复 → 设备播放**。
+- 拉取出现 `unauthorized` 或 `denied` 时，用执行安装命令的同一用户重新登录 GHCR，并核对账号有包读取权限。
+- 管理页打不开时，检查容器日志、页面地址和目标端口的防火墙。音箱连不上时，从音箱所在网络确认能访问网关的 TCP 4399。
+
+忘记管理口令时，在网关主机上重设：
+
+```bash
+sudo docker exec -it voice-bridge python3 -m core.gateway.admin_password set
+```
+
+## 5. 更新、回滚和备份
+
+获取新版的固定 digest 后，用发布记录中的完整镜像引用替换下面的占位值：
+
+```bash
+sudo bash /opt/voice-bridge/UPDATE_VOICE.sh --online \
+  'ghcr.io/24kbrother/voice-bridge@sha256:<新版digest>'
+```
+
+更新先拉取新版并校验现有模型，然后切换容器。启动检查失败时会尝试恢复旧镜像。首次成功更新后，保留上一镜像即可手动切回：
+
+```bash
+sudo bash /opt/voice-bridge/UPDATE_VOICE.sh --rollback
+```
+
+备份安装目录中的 `.env`、`compose.yaml`、`state/` 和 `tls/`。其中包含本地证书私钥、语音配置、配对和口令数据，应由网关管理员妥善保管。若升级涉及数据迁移，须单独保留迁移前的备份，镜像回滚会继续使用当前数据。
+
+## 开发与设备资料
+
+- [镜像构建、离线导出与部署规范](docs/BUILD.md)
+- [开发目录与交付约定](AGENTS.md)
+- [OH2P 音箱端](devices/oh2p-speaker/README.md) · [X08A 应用](devices/x08a-display-app/README.md) · [ESP32-S3-BOX-3 固件](devices/esp32-s3-box3/README.md)
+- [工作室刷机 SOP](docs/工作室刷机SOP.md)
