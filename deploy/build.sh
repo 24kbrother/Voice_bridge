@@ -16,6 +16,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SOURCE_ROOT="${VOICE_SOURCE_ROOT:-${REPO_ROOT}/../../AI_Speaker/aura_voice_bridge}"
 CLIENT_SRC_DIR="${VOICE_CLIENT_SRC_DIR:-${SOURCE_ROOT}/oh2p-speaker/client}"
+CLIENT_BIN_SRC="${VOICE_CLIENT_BIN_SRC:-${CLIENT_SRC_DIR}/bin/client}"
+CLIENT_INIT_SRC="${VOICE_CLIENT_INIT_SRC:-${VOICE_CLIENT_SRC_DIR:+${VOICE_CLIENT_SRC_DIR}/init.sh}}"
+CLIENT_INIT_SRC="${CLIENT_INIT_SRC:-${REPO_ROOT}/devices/oh2p-speaker/client/init.sh}"
 BACKEND_CFG_SRC="${VOICE_BACKEND_CFG_SRC:-${SOURCE_ROOT}/examples/backend.config.yaml}"
 DEFAULT_CFG_SRC="${VOICE_DEFAULT_CFG_SRC:-${SOURCE_ROOT}/xiaozhi-esp32-server/main/xiaozhi-server/config.yaml}"
 SILERO_VAD_SRC="${VOICE_SILERO_VAD_SRC:-${SOURCE_ROOT}/xiaozhi-esp32-server/main/xiaozhi-server/models/snakers4_silero-vad}"
@@ -26,12 +29,12 @@ if [[ "${TAG}" == "latest" ]]; then
   exit 1
 fi
 
-if [[ ! -f "${CLIENT_SRC_DIR}/bin/client" || ! -f "${CLIENT_SRC_DIR}/init.sh" || ! -f "${BACKEND_CFG_SRC}" || ! -f "${DEFAULT_CFG_SRC}" ]]; then
+if [[ ! -f "${CLIENT_BIN_SRC}" || ! -f "${CLIENT_INIT_SRC}" || ! -f "${BACKEND_CFG_SRC}" || ! -f "${DEFAULT_CFG_SRC}" ]]; then
   echo "错误: 未找到构建所需的音箱客户端或模板文件。" >&2
   exit 1
 fi
 
-ACTUAL_SHA256="$(shasum -a 256 "${CLIENT_SRC_DIR}/bin/client" | awk '{print $1}')"
+ACTUAL_SHA256="$(shasum -a 256 "${CLIENT_BIN_SRC}" | awk '{print $1}')"
 if [[ "${ACTUAL_SHA256}" != "${EXPECTED_CLIENT_SHA256}" ]]; then
   echo "错误: client SHA-256 校验失败: ${ACTUAL_SHA256}" >&2
   exit 1
@@ -45,8 +48,8 @@ trap cleanup EXIT
 
 rm -rf "${STAGING_DIR}"
 mkdir -p "${STAGING_DIR}"
-cp "${CLIENT_SRC_DIR}/bin/client" "${STAGING_DIR}/client"
-cp "${CLIENT_SRC_DIR}/init.sh" "${STAGING_DIR}/init.sh"
+cp "${CLIENT_BIN_SRC}" "${STAGING_DIR}/client"
+cp "${CLIENT_INIT_SRC}" "${STAGING_DIR}/init.sh"
 cp "${BACKEND_CFG_SRC}" "${STAGING_DIR}/backend.config.yaml"
 cp "${DEFAULT_CFG_SRC}" "${STAGING_DIR}/config.yaml"
 cp -R "${SILERO_VAD_SRC}" "${STAGING_DIR}/snakers4_silero-vad"

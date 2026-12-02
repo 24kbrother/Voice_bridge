@@ -49,3 +49,14 @@ bash deploy/INSTALL_VOICE.sh
 - **忘记口令**：在服务器终端执行 `docker exec -it voice-bridge python3 -m core.gateway.admin_password set`。
 
 历史开发记录与踩坑见 [2026-11-21 交接](docs/2026-11-21-voice-ag-handoff.md) 与 [2026-11-23 部署改造交接](docs/2026-11-23-install-handoff.md)。
+
+## 开发与构建
+
+日常开发统一在本仓库。先看 [开发目录与交付约定](AGENTS.md)，再进入对应设备目录。
+
+- [Voice_bridge 网关构建与测试机部署](docs/BUILD.md)
+- [X08A 音箱端应用](devices/x08a-display-app/README.md)
+- [OH2P 音箱端](devices/oh2p-speaker/README.md) · [开发归档](devices/oh2p-speaker/docs/archive/)
+- [ESP32-S3-BOX-3 固件](devices/esp32-s3-box3/README.md)
+
+网关镜像的 OH2P 客户端二进制和配置模板仍由 [构建说明](docs/BUILD.md) 中的工具箱路径提供。

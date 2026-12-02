@@ -28,10 +28,10 @@ COPY deploy/.staging/config.yaml /zongzhu-repo/xiaozhi-esp32-server/main/xiaozhi
 COPY upstream/deploy/docker/zongzhu_docker.py /zongzhu-repo/deploy/docker/zongzhu_docker.py
 
 # 音箱端 Client 与开机脚本（由 deploy/build.sh 从 AI_Speaker/aura_voice_bridge 暂存并校验 SHA-256）
-COPY deploy/.staging/client /zongzhu-repo/zongzhu-speaker/client/bin/client
-COPY deploy/.staging/init.sh /zongzhu-repo/zongzhu-speaker/client/init.sh
+COPY deploy/.staging/client /zongzhu-repo/oh2p-speaker/client/bin/client
+COPY deploy/.staging/init.sh /zongzhu-repo/oh2p-speaker/client/init.sh
 COPY deploy/.staging/snakers4_silero-vad /zongzhu-repo/xiaozhi-esp32-server/main/xiaozhi-server/models/snakers4_silero-vad
-RUN chmod +x /zongzhu-repo/zongzhu-speaker/client/bin/client
+RUN chmod +x /zongzhu-repo/oh2p-speaker/client/bin/client && ln -s oh2p-speaker /zongzhu-repo/zongzhu-speaker
 
 # 2. 悟空语音覆盖层（overlays + 入口脚本；barge.py 依赖 libspeexdsp1）
 RUN apt-get update \
