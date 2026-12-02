@@ -14,10 +14,14 @@
 
 完整构建还从 `VOICE_SOURCE_ROOT` 读取下列输入。默认使用与 `Aura_Voice_Assistant` 并排的 `AI_Speaker/aura_voice_bridge`。客户端二进制由脚本校验 SHA-256。
 
-- `oh2p-speaker/client/bin/client` 和 `oh2p-speaker/client/init.sh`
+- `oh2p-speaker/client/bin/client`
 - `examples/backend.config.yaml`
 - `xiaozhi-esp32-server/main/xiaozhi-server/config.yaml`
 - `xiaozhi-esp32-server/main/xiaozhi-server/models/snakers4_silero-vad/`
+
+OH2P 启动脚本默认取自本仓库的 [devices/oh2p-speaker/client/init.sh](../devices/oh2p-speaker/client/init.sh)。验证新客户端二进制时，用 `VOICE_CLIENT_BIN_SRC` 指定文件。需要覆盖启动脚本时可设置 `VOICE_CLIENT_INIT_SRC`。已有的 `VOICE_CLIENT_SRC_DIR` 仍可同时指定包含 `bin/client` 和 `init.sh` 的目录。
+
+发布新客户端时，从本仓库的 OH2P 源码构建，核对二进制来源，并同时更新 `deploy/build.sh` 和 `upstream/xiaozhi-esp32-server/main/xiaozhi-server/core/gateway/xiaoai/install.py` 中的 SHA-256。前者用于构建，后者用于网关向设备安装客户端。
 
 两份 YAML 会进入镜像。构建候选镜像前，检查并使用无环境专用凭据的配置模板。记录 Voice_bridge 提交、外部输入来源和镜像标签和镜像 ID。Python 约束锁定了包版本，基础镜像标签和 APT 软件包仍可能随时间变化。
 
