@@ -12,6 +12,8 @@ sha256:4c93fb977d9b02aea8443a44dbaca7189cf28cf70c85dd531004818ae437a20d
 
 ## 构建范围
 
+OH2P 音箱的源码快照目录为 `upstream/oh2p-speaker/`。完整镜像把客户端和启动脚本放在 `/zongzhu-repo/oh2p-speaker/`，并提供 `zongzhu-speaker` 软链接供上游安装代码使用。
+
 已有上述基础镜像时，可以用以下命令将覆盖文件做成镜像层：
 
 ```bash
