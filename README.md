@@ -5,7 +5,7 @@
 - `upstream/` 是服务器源码快照（只读保留，小智后端许可证见原路径）。
 - `overlays/xiaozhi-server/` 按镜像内的相对路径保存所有已识别的生效代码覆盖。
 - `overlays/speaker-audio/` 保存与运行中提示音校验值一致的资源。
-- `deploy/` 保存可复现源码构建（`Dockerfile`、`build.sh`）、两套 Compose 模板以及一键安装/更新脚本（`INSTALL_VOICE.sh`、`UPDATE_VOICE.sh`）。
+- `deploy/` 保存源码构建（`Dockerfile`、`build.sh`）、两套 Compose 模板以及一键安装/更新脚本（`INSTALL_VOICE.sh`、`UPDATE_VOICE.sh`）。
 
 详见 [同步和重建说明](docs/BASELINE.md) 与 [工作室刷机 SOP](docs/工作室刷机SOP.md)。
 
@@ -18,10 +18,10 @@
 在目标 `x86_64` Linux 主机终端执行：
 
 ```bash
-bash deploy/INSTALL_VOICE.sh
+sudo bash deploy/INSTALL_VOICE.sh --online '仓库/voice-bridge@sha256:<digest>'
 ```
 
-脚本会自动完成以下工作（无需手工创建 `.env`、证书或进入容器终端）：
+镜像引用和离线用法见 [构建与部署规范](docs/BUILD.md)。脚本会自动完成以下工作（无需手工创建 `.env`、证书或进入容器终端）：
 
 1. **环境与网卡探测**：检查 Docker / Compose 与架构，过滤虚拟网桥并引导选择音箱访问本机使用的局域网 IP，检查 `4399` / `19443` 端口占用。
 2. **AG Pro 网络自动适配**：若同机存在 Bridge 模式的 `aura-grid-pro` 容器，自动选用加入其内部网络的 Compose 模板；若为 Host 模式或异机部署，自动选用独立桥接模板。
@@ -44,7 +44,7 @@ bash deploy/INSTALL_VOICE.sh
 
 ## 日常更新与口令管理
 
-- **日常无损更新**：在安装目录执行 `./UPDATE_VOICE.sh`（或指定版本镜像 `./UPDATE_VOICE.sh <image:tag>`），脚本会自动对 `state/private/` 做时间戳备份，保留全部配置、模型、管理口令与 AG 授权。
+- **日常更新**：在安装目录执行 `sudo bash UPDATE_VOICE.sh --online '仓库/voice-bridge@sha256:<digest>'`。离线更新使用 `--offline`，回滚使用 `--rollback`。更新复用现有的配置、模型和授权，失败时尝试恢复上一镜像。
 - **修改口令**：登录 HTTPS 管理页，在「设备 → 管理口令」输入当前口令和新口令即可。
 - **忘记口令**：在服务器终端执行 `docker exec -it voice-bridge python3 -m core.gateway.admin_password set`。
 

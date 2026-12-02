@@ -1,4 +1,4 @@
-# 悟空语音（Voice_bridge）完整可复现源码构建 Dockerfile
+# 悟空语音（Voice_bridge）完整源码构建 Dockerfile
 # 在 Voice_bridge 仓库根目录执行 ./deploy/build.sh 构建
 FROM python:3.10-slim
 

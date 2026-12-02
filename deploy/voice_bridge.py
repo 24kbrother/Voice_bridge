@@ -145,6 +145,14 @@ def download_models():
     archive.unlink(missing_ok=True)
 
 
+def check_models():
+    for directory, checksums in ((XASR, XASR_SHA256), (KWS, KWS_SHA256)):
+        for name, expected in checksums.items():
+            model = STATE / "models" / directory / name
+            if not model.is_file() or file_sha256(model) != expected:
+                sys.exit(f"模型缺失或 SHA-256 不符: {model}")
+
+
 def setup(argv):
     parser = argparse.ArgumentParser(description="初始化悟空语音")
     parser.add_argument("--ip", type=ipaddress.ip_address, required=True)
@@ -179,7 +187,10 @@ def setup(argv):
         private_write(CONFIG, yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
 
     if not args.skip_models:
-        download_models()
+        if os.environ.get("VOICE_OFFLINE_MODELS") == "1":
+            check_models()
+        else:
+            download_models()
     print("悟空语音运行目录已初始化。启动容器后，在服务器生成管理口令设置码。")
 
 
@@ -189,6 +200,8 @@ def main():
         setup(args)
     elif command == "download-models" and not args:
         download_models()
+    elif command == "check-models" and not args:
+        check_models()
     elif command == "serve" and not args:
         if not CONFIG.is_file():
             sys.exit("请使用新的 /data/voice-bridge 数据挂载并先运行 setup --ip <局域网 IP>。")
@@ -198,7 +211,7 @@ def main():
         os.chdir(SERVER)
         os.execv(sys.executable, [sys.executable, "app.py"])
     else:
-        sys.exit("用法: voice_bridge.py setup --ip <局域网 IP> | download-models | serve")
+        sys.exit("用法: voice_bridge.py setup --ip <局域网 IP> | download-models | check-models | serve")
 
 
 if __name__ == "__main__":
