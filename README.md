@@ -17,7 +17,7 @@ df -h / /var/lib/docker
 
 ## 2. 登录 GHCR 并一键安装
 
-当前版本为 **`v0.1.0-beta3`**，与 `latest` 指向同一镜像。源码仓库公开，镜像包为私有。拉取需要有镜像包读取权限的 GitHub 账号，以及具备 `read:packages` 权限的 personal access token（classic）。在下面的密码提示中输入 token。后续安装命令也使用 `sudo`，以便复用同一 Docker 登录会话。[GHCR 身份验证说明](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+当前版本为 **`v0.1.0-beta3`**，与 `latest` 指向同一镜像。发布版本可在[仓库关联的 `voice_bridge` 镜像包](https://github.com/24kbrother/Voice_bridge/pkgs/container/voice_bridge)查看。源码仓库公开，镜像包为私有。拉取需要有镜像包读取权限的 GitHub 账号，以及具备 `read:packages` 权限的 personal access token（classic）。在下面的密码提示中输入 token。后续安装命令也使用 `sudo`，以便复用同一 Docker 登录会话。[GHCR 身份验证说明](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
 
 ```bash
 sudo docker login ghcr.io --username 24kbrother
@@ -32,7 +32,7 @@ sudo env VOICE_NONINTERACTIVE=1 \
   VOICE_INSTALL_DIR=/opt/voice-bridge \
   VOICE_LAN_IP=192.168.1.20 \
   bash deploy/INSTALL_VOICE.sh --online \
-  'ghcr.io/24kbrother/voice-bridge@sha256:ffdccba5c11befde7335e9a5399cd062b98ef942810b8ccbe930befac98bccf7'
+  'ghcr.io/24kbrother/voice_bridge@sha256:ffdccba5c11befde7335e9a5399cd062b98ef942810b8ccbe930befac98bccf7'
 ```
 
 首次安装会拉取镜像、校验并下载 ASR 与唤醒词模型、生成自签管理页证书、启动网关。安装通过后，终端会显示管理页地址和一次性设置码。若安装因网络中断失败，修复网络后重跑同一条命令。已校验的模型会复用。需要更改管理端口时，在**首次安装**的 `sudo env` 参数中加上 `VOICE_HTTPS_PORT=新端口`。
@@ -73,7 +73,7 @@ sudo docker exec -it voice-bridge python3 -m core.gateway.admin_password set
 
 ```bash
 sudo bash /opt/voice-bridge/UPDATE_VOICE.sh --online \
-  'ghcr.io/24kbrother/voice-bridge@sha256:<新版digest>'
+  'ghcr.io/24kbrother/voice_bridge@sha256:<新版digest>'
 ```
 
 更新先拉取新版并校验现有模型，然后切换容器。启动检查失败时会尝试恢复旧镜像。首次成功更新后，保留上一镜像即可手动切回：
