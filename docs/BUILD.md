@@ -89,7 +89,7 @@ sudo bash UPDATE_VOICE.sh --rollback
 
 ## 构建 NAS 离线包
 
-NAS 版以构建机上已有的完整网关镜像为基础，将已校验的模型和首次启动入口装进同一个镜像。构建阶段需要访问模型源。部署阶段只需要 Docker、镜像文件及生成的 Compose。客户首次启动时填写 NAS 的 IPv4，其他初始化由容器完成。
+NAS 版以构建机上已有的完整网关镜像为基础，在单独的 Python slim 运行时装入网关源码、[NAS 依赖清单](../deploy/requirements-nas.txt)、已校验模型和首次启动入口。客户版包含 Aura Grid Pro、SherpaXASR、Silero VAD、OH2P 和 EdgeTTS 默认链路的运行依赖。其他可选 ASR、LLM 或记忆服务请使用完整网关镜像。构建阶段需要访问模型源。部署阶段只需要 Docker、镜像文件及生成的 Compose。客户首次启动时填写 NAS 的 IPv4，其他初始化由容器完成。
 
 ```bash
 bash deploy/build-nas.sh v0.1.0-beta3-nas1 ./Voice-Bridge-NAS-v0.1.0-beta3-nas1

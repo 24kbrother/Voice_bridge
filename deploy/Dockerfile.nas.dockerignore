@@ -1,3 +1,5 @@
 *
 !deploy/voice_bridge.py
 !nas-models/
+!deploy/requirements-nas.txt
+!upstream/requirements-macos.lock.txt

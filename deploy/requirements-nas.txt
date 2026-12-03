@@ -1,0 +1,31 @@
+# NAS runtime for Aura Grid Pro, SherpaXASR, Silero VAD, OH2P and EdgeTTS.
+# Versions and transitive constraints come from upstream/requirements-macos.lock.txt.
+aioconsole
+aiohttp
+aiohttp-cors
+asyncssh
+beautifulsoup4
+cnlunar
+cryptography
+edge-tts
+httpx
+Jinja2
+loguru
+markitdown
+mcp
+numpy
+onnxruntime
+opuslib-next
+ormsgpack
+psutil
+pydub
+PyJWT
+pypinyin
+PySocks
+pyusb
+PyYAML
+requests
+ruamel.yaml
+sentencepiece
+sherpa_onnx
+websockets

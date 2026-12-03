@@ -42,8 +42,9 @@ cleanup() {
   if [[ -d "$output" ]]; then rm -f -- "$output/voice-bridge-nas.tar.gz.part"; fi
 }
 trap cleanup EXIT
-mkdir -p "$context/deploy" "$context/nas-models"
-cp -- "$script_dir"/{Dockerfile.nas,Dockerfile.nas.dockerignore,voice_bridge.py} "$context/deploy/"
+mkdir -p "$context/deploy" "$context/nas-models" "$context/upstream"
+cp -- "$script_dir"/{Dockerfile.nas,Dockerfile.nas.dockerignore,voice_bridge.py,requirements-nas.txt} "$context/deploy/"
+cp -- "$repo_root/upstream/requirements-macos.lock.txt" "$context/upstream/"
 
 if [[ -n "${VOICE_NAS_MODEL_DIR:-}" ]]; then
   python3 - "$script_dir/voice_bridge.py" "$VOICE_NAS_MODEL_DIR" "$context/nas-models" <<'PYTHON'
@@ -77,7 +78,7 @@ for family in ("XASR", "KWS"):
 PYTHON
 fi
 
-COPYFILE_DISABLE=1 tar -C "$context" -cf - deploy nas-models |
+COPYFILE_DISABLE=1 tar -C "$context" -cf - deploy nas-models upstream |
   engine buildx build --builder default --platform linux/amd64 --provenance=false --load \
     -f deploy/Dockerfile.nas --build-arg "BASE_IMAGE=$base" --build-arg "REVISION=$revision" -t "$image" -
 
