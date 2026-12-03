@@ -23,9 +23,23 @@ sha256sum -c SHA256SUMS
 docker load -i voice-bridge-nas.tar.gz
 ```
 
-编辑 `docker-compose.yml` 的 NAS 地址后启动：
+用 `nano` 打开 Compose：
 
 ```bash
+nano docker-compose.yml
+```
+
+找到 `environment` 下的 `VOICE_LAN_IP: "填写NAS的局域网IPv4"`。保留缩进、键名和引号，把引号里的值改成运行 Docker 的 NAS 局域网 IPv4。例如在 `10.0.0.6` 上部署时：
+
+```yaml
+    environment:
+      VOICE_LAN_IP: "10.0.0.6"
+```
+
+按 **Ctrl+O**，再按 **Enter** 保存，按 **Ctrl+X** 退出。然后检查并启动：
+
+```bash
+docker compose config --quiet
 docker compose up -d
 docker compose exec voice-bridge python3 -m core.gateway.admin_password issue-setup
 ```

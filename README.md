@@ -4,7 +4,7 @@ Voice Bridge 是 Aura Grid Pro 的语音网关，支持 OH2P、小米音箱 Pro 
 
 ## NAS 离线安装
 
-已有 Docker 的群晖、飞牛或 Linux `amd64` 主机可以使用 NAS 离线版。导入镜像，上传随包提供的 Compose，将 `VOICE_LAN_IP` 填为 NAS 的局域网地址并启动。镜像在首次启动时使用内置模型、生成运行配置和设备自己的证书。安装及更新步骤见 [NAS 离线安装](deploy/NAS-安装.md)，维护者可以用 [构建命令](docs/BUILD.md#构建-nas-离线包)生成完整包。
+已有 Docker 的群晖、飞牛或 Linux `amd64` 主机可以使用 NAS 离线版。导入镜像，上传随包提供的 Compose，将 `VOICE_LAN_IP` 填为 NAS 的局域网地址并启动。镜像在首次启动时使用内置模型、生成运行配置和设备自己的证书。安装及更新步骤见 [NAS 离线安装](deploy/install.md)，维护者可以用 [构建命令](docs/BUILD.md#构建-nas-离线包)生成完整包。
 
 ## 1. 准备安装主机
 

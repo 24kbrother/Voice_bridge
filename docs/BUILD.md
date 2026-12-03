@@ -96,3 +96,9 @@ bash deploy/build-nas.sh v0.1.0-beta3-nas1 ./Voice-Bridge-NAS-v0.1.0-beta3-nas1
 ```
 
 默认通过 SSH 使用 `root@10.0.0.60`，可用 `VOICE_BUILD_HOST` 更换构建机，或追加 `--local` 使用本机 Docker。基础镜像默认是 `voice-bridge:v0.1.0-beta3`，必须已加载到构建机的默认 Docker builder 所用引擎。构建更新版时用 `VOICE_NAS_BASE_IMAGE` 指定已经验收的新完整网关镜像，再为 NAS 镜像选择新的固定标签。已有公开模型文件时，可设置 `VOICE_NAS_MODEL_DIR` 指向包含两组模型子目录的本地缓存，脚本只复制并校验列出的十个文件。输出目录包含保留版本标签的本地镜像归档、Compose、安装说明和校验文件。模型来源见 [X-ASR 模型](https://huggingface.co/csukuangfj2/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03)与 [KWS 上游发布](https://github.com/coderzc/open-xiaoai-bridge/releases/tag/vad-kws-asr-models)。
+
+
+### 离线包文件命名与验收
+
+- 构建输出目录、归档及包内文件使用 ASCII 文件名。NAS 包使用 `voice-bridge-nas.tar.gz`、`docker-compose.yml`、`install.md`、`RELEASE.txt` 与 `SHA256SUMS`。安装说明正文保留中文。
+- 修改任何包内文件后重新生成 `SHA256SUMS`。打包前运行 `shasum -a 256 -c SHA256SUMS`，打包后核对归档条目。客户先校验原始包，再编辑 Compose 的局域网地址。

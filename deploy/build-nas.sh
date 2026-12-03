@@ -86,10 +86,10 @@ mkdir -- "$output"
 engine image save "$image" | gzip -1 > "$output/voice-bridge-nas.tar.gz.part"
 mv -- "$output/voice-bridge-nas.tar.gz.part" "$output/voice-bridge-nas.tar.gz"
 sed "s/__VERSION__/$version/g" "$script_dir/compose.nas.yaml.tpl" > "$output/docker-compose.yml"
-cp -- "$script_dir/NAS-安装.md" "$output/安装.md"
+cp -- "$script_dir/install.md" "$output/install.md"
 engine image inspect --format 'Image={{.Id}} Platform={{.Os}}/{{.Architecture}} Bytes={{.Size}}' "$image" > "$output/RELEASE.txt"
 printf 'Base=%s\nRevision=%s\nTag=%s\n' "$base_id" "$revision" "$image" >> "$output/RELEASE.txt"
 (
   cd "$output"
-  shasum -a 256 voice-bridge-nas.tar.gz docker-compose.yml 安装.md RELEASE.txt > SHA256SUMS
+  shasum -a 256 voice-bridge-nas.tar.gz docker-compose.yml install.md RELEASE.txt > SHA256SUMS
 )
