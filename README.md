@@ -57,10 +57,12 @@ sudo env VOICE_NONINTERACTIVE=1 \
 
 ## 4. 手动验收与排查
 
-在网关主机上检查容器状态和镜像 ID。此版本应显示 `running` 和 `sha256:1cbd8420d2b9c2038206926702cce5ebc5834955a4a40696afac6bebcfff0b9c`。
+在线安装后，在网关主机上核对容器处于 `running`，并比较容器镜像 ID 与这台 Docker 从固定 digest 拉取的本机镜像 ID。Docker 的不同镜像存储后端可能为同一版本显示不同的本机 ID。
 
 ```bash
 sudo docker inspect --format '{{.State.Status}} {{.Image}}' voice-bridge
+sudo docker image inspect --format '{{.Id}}' \
+  'ghcr.io/24kbrother/voice_bridge@sha256:ffdccba5c11befde7335e9a5399cd062b98ef942810b8ccbe930befac98bccf7'
 sudo docker logs --tail 100 voice-bridge
 ```
 
