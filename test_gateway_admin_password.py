@@ -51,6 +51,18 @@ class GatewayAdminPasswordTest(unittest.TestCase):
         with self.assertRaises(PermissionError):
             control.set_admin_password(config, "", "another-password", setup_code=code)
 
+    def test_automatic_setup_code_is_only_issued_once(self):
+        passwords = self.passwords
+        code = passwords.issue_setup(first_only=True)
+        self.assertTrue(passwords.valid_setup(passwords.record(), code))
+        self.assertIsNone(passwords.issue_setup(first_only=True))
+        with patch.object(passwords.time, "time", return_value=time.time() + 601):
+            self.assertIsNone(passwords.issue_setup(first_only=True))
+        replacement = passwords.issue_setup()
+        self.assertTrue(passwords.valid_setup(passwords.record(), replacement))
+        self.control.set_admin_password({}, "", "a-new-password", setup_code=replacement)
+        self.assertIsNone(passwords.issue_setup(first_only=True))
+
     def test_rotation_invalidates_legacy_and_managed_passwords_and_logins(self):
         control = self.control
         config = {"gateway": {"password": "legacy"}, "server": {"auth_key": "test-key"}}

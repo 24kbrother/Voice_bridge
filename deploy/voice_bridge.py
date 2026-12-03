@@ -157,7 +157,7 @@ def check_models():
                 sys.exit(f"模型缺失或 SHA-256 不符: {model}")
 
 
-def setup(argv):
+def setup(argv, *, announce=True):
     parser = argparse.ArgumentParser(description="初始化悟空语音")
     parser.add_argument("--ip", type=ipaddress.ip_address, required=True)
     parser.add_argument("--ag-origin", default="http://127.0.0.1:8125", help="仅用于旧版手工令牌接入，配对使用网页填写的 HTTPS 地址")
@@ -195,7 +195,8 @@ def setup(argv):
             check_models()
         else:
             download_models()
-    print("悟空语音运行目录已初始化。启动容器后，在服务器生成管理口令设置码。")
+    if announce:
+        print("悟空语音运行目录已初始化。启动容器后，在服务器生成管理口令设置码。")
 
 
 def ensure_tls(lan_ip):
@@ -245,12 +246,17 @@ def bootstrap():
     if lan_ip.is_unspecified or lan_ip.is_loopback or lan_ip.is_multicast:
         sys.exit("VOICE_LAN_IP 必须是其他局域网设备可以访问的 NAS 地址。")
 
+    port = os.environ.get("VOICE_HTTPS_PORT", "19443")
+    if not port.isascii() or not port.isdecimal() or len(port) > 5 or not 1 <= int(port) <= 65535:
+        sys.exit("VOICE_HTTPS_PORT 必须是 1 到 65535 之间的 HTTPS 宿主机端口。")
+
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (STATE / ".bootstrap.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         check_models()
-        setup(["--ip", str(lan_ip), "--skip-models"])
+        setup(["--ip", str(lan_ip), "--skip-models"], announce=False)
         ensure_tls(lan_ip)
+    os.environ["VOICE_NAS_MANAGEMENT_URL"] = f"https://{lan_ip}:{int(port)}/gateway"
 
 
 def main():

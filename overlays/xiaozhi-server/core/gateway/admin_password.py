@@ -52,9 +52,11 @@ def setup_available(data):
     return bool(data.get("setup_hash") and data.get("setup_expires", 0) > time.time())
 
 
-def issue_setup():
+def issue_setup(*, first_only=False):
     with locked():
         data = record()
+        if first_only and (data.get("setup_hash") or data.get("verifier")):
+            return None
         if data.get("verifier"):
             raise PasswordError("已有管理口令，请使用终端重设或登录后修改。")
         code = secrets.token_urlsafe(24)

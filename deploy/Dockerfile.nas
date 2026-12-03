@@ -21,6 +21,8 @@ RUN --mount=type=bind,source=deploy/requirements-nas.txt,target=/tmp/requirement
 COPY --from=gateway /zongzhu-repo/ /zongzhu-repo/
 COPY --from=gateway /opt/speaker-audio/ /opt/speaker-audio/
 COPY deploy/voice_bridge.py /opt/voice-bridge-entrypoint.py
+COPY overlays/xiaozhi-server/core/http_server.py /zongzhu-repo/xiaozhi-esp32-server/main/xiaozhi-server/core/http_server.py
+COPY overlays/xiaozhi-server/core/gateway/admin_password.py /zongzhu-repo/xiaozhi-esp32-server/main/xiaozhi-server/core/gateway/admin_password.py
 WORKDIR /zongzhu-repo/xiaozhi-esp32-server/main/xiaozhi-server
 RUN --mount=type=bind,source=nas-models,target=/model-input \
     mkdir -p "$VOICE_MODEL_DIR" \

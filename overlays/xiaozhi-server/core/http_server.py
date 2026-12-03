@@ -6,6 +6,7 @@ from config.logger import setup_logging
 from core.api.ota_handler import OTAHandler
 from core.api.vision_handler import VisionHandler
 from core.api.bot_reply_handler import BotReplyHandler
+from core.gateway import admin_password, control
 from core.gateway.page import GatewayPageHandler
 
 TAG = __name__
@@ -108,7 +109,17 @@ class SimpleHttpServer:
                         runner, host, int(os.environ.get("VOICE_GATEWAY_TLS_PORT", "8443")), ssl_context=tls,
                     )
                     await admin_site.start()
-
+                    nas_url = os.environ.get("VOICE_NAS_MANAGEMENT_URL")
+                    if nas_url:
+                        print(f"[Voice Bridge] 管理页 {nas_url}", flush=True)
+                        try:
+                            code = None if control.password_required(self.config) else admin_password.issue_setup(first_only=True)
+                        except (OSError, ValueError):
+                            self.logger.bind(tag=TAG).warning("无法生成首次设置码，请使用容器终端检查管理员配置。")
+                            code = None
+                        if code:
+                            print(f"[Voice Bridge] 首次设置码（10 分钟有效） {code}", flush=True)
+                            print("[Voice Bridge] 打开管理页，进入「设备 → 管理口令」，输入设置码并创建管理员口令。", flush=True)
 
                 # 保持服务运行
                 while True:

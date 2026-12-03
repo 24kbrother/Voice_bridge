@@ -3,3 +3,5 @@
 !nas-models/
 !deploy/requirements-nas.txt
 !upstream/requirements-macos.lock.txt
+!overlays/xiaozhi-server/core/http_server.py
+!overlays/xiaozhi-server/core/gateway/admin_password.py
