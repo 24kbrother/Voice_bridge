@@ -21,6 +21,11 @@ RUN --mount=type=bind,source=deploy/requirements-nas.txt,target=/tmp/requirement
     pip install --no-cache-dir --no-compile --retries 5 -i "$PIP_INDEX_URL" \
       -r /tmp/requirements-nas.txt -c /tmp/requirements.lock.txt \
     && pip check
+# Used by the board wake-response cache when the connection handlers are imported.
+RUN --mount=type=bind,source=upstream/requirements-macos.lock.txt,target=/tmp/requirements.lock.txt \
+    pip install --no-cache-dir --no-compile --retries 5 -i "$PIP_INDEX_URL" \
+      -c /tmp/requirements.lock.txt portalocker \
+    && pip check
 
 COPY --from=gateway /zongzhu-repo/ /zongzhu-repo/
 COPY --from=gateway /opt/speaker-audio/ /opt/speaker-audio/
