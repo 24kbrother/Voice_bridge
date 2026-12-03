@@ -15,15 +15,23 @@ sudo docker compose version
 df -h / /var/lib/docker
 ```
 
-## 2. 登录 GHCR 并一键安装
+## 2. 拉取镜像并一键安装
 
-当前版本为 **`v0.1.0-beta3`**，与 `latest` 指向同一镜像。发布版本可在[仓库关联的 `voice_bridge` 镜像包](https://github.com/24kbrother/Voice_bridge/pkgs/container/voice_bridge)查看。源码仓库公开，镜像包为私有。拉取需要有镜像包读取权限的 GitHub 账号，以及具备 `read:packages` 权限的 personal access token（classic）。在下面的密码提示中输入 token。后续安装命令也使用 `sudo`，以便复用同一 Docker 登录会话。[GHCR 身份验证说明](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+当前版本为 **`v0.1.0-beta3`**，与 `latest` 指向同一镜像。发布版本可在[仓库关联的 `voice_bridge` 镜像包](https://github.com/24kbrother/Voice_bridge/pkgs/container/voice_bridge)查看。源码可以直接克隆：
 
 ```bash
-sudo docker login ghcr.io --username 24kbrother
 git clone --depth 1 https://github.com/24kbrother/Voice_bridge.git
 cd Voice_bridge
 ```
+
+GHCR 镜像包当前为私有。在线部署前，请让包管理员给**你自己的 GitHub 账号**授予读取权限，再用该账号创建具备 `read:packages` 权限的 personal access token（classic）。运行下面的命令，先输入自己的 GitHub 用户名，再在 Docker 的密码提示中输入自己的 token。`ghcr.io/24kbrother/voice_bridge` 中的 `24kbrother` 是镜像发布者的命名空间，对所有部署者都相同。[GHCR 身份验证说明](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+
+```bash
+read -r -p '你的 GitHub 用户名: ' GHCR_USERNAME
+sudo docker login ghcr.io --username "$GHCR_USERNAME"
+```
+
+如果暂时没有包读取权限，可使用管理员提供的[离线安装包](docs/BUILD.md#准备可安装候选)。离线安装不需要登录 GHCR。
 
 将 `192.168.1.20` 改成**新网关主机的局域网 IP**。部署命令使用已验收镜像的固定 digest，便于重复安装和核对版本。
 
@@ -37,7 +45,7 @@ sudo env VOICE_NONINTERACTIVE=1 \
 
 首次安装会拉取镜像、校验并下载 ASR 与唤醒词模型、生成自签管理页证书、启动网关。安装通过后，终端会显示管理页地址和一次性设置码。若安装因网络中断失败，修复网络后重跑同一条命令。已校验的模型会复用。需要更改管理端口时，在**首次安装**的 `sudo env` 参数中加上 `VOICE_HTTPS_PORT=新端口`。
 
-目标机无法访问 GHCR 或完全离线时，从[离线包和模型准备流程](docs/BUILD.md#准备可安装候选)开始。
+完全离线部署还需预置语音模型，具体操作见[离线包和模型准备流程](docs/BUILD.md#准备可安装候选)。
 
 ## 3. 设置口令并配对
 
