@@ -36,12 +36,52 @@ if engine image inspect "$image" >/dev/null 2>&1; then
   exit 1
 fi
 
-COPYFILE_DISABLE=1 tar -C "$repo_root" -cf - deploy/Dockerfile.nas deploy/Dockerfile.nas.dockerignore deploy/voice_bridge.py |
+context="$(mktemp -d)"
+cleanup() {
+  rm -rf -- "$context"
+  if [[ -d "$output" ]]; then rm -f -- "$output/voice-bridge-nas.tar.gz.part"; fi
+}
+trap cleanup EXIT
+mkdir -p "$context/deploy" "$context/nas-models"
+cp -- "$script_dir"/{Dockerfile.nas,Dockerfile.nas.dockerignore,voice_bridge.py} "$context/deploy/"
+
+if [[ -n "${VOICE_NAS_MODEL_DIR:-}" ]]; then
+  python3 - "$script_dir/voice_bridge.py" "$VOICE_NAS_MODEL_DIR" "$context/nas-models" <<'PYTHON'
+import ast
+import hashlib
+from pathlib import Path
+import shutil
+import sys
+
+entrypoint, source, destination = (Path(arg) for arg in sys.argv[1:])
+wanted = {"XASR", "KWS", "XASR_SHA256", "KWS_SHA256"}
+values = {}
+for statement in ast.parse(entrypoint.read_text()).body:
+    if isinstance(statement, ast.Assign):
+        for target in statement.targets:
+            if isinstance(target, ast.Name) and target.id in wanted:
+                values[target.id] = ast.literal_eval(statement.value)
+for family in ("XASR", "KWS"):
+    directory = values[family]
+    (destination / directory).mkdir()
+    for filename, expected in values[f"{family}_SHA256"].items():
+        source_file = source / directory / filename
+        dest_file = destination / directory / filename
+        shutil.copyfile(source_file, dest_file)
+        digest = hashlib.sha256()
+        with dest_file.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != expected:
+            sys.exit(f"模型 SHA-256 校验失败: {source_file}")
+PYTHON
+fi
+
+COPYFILE_DISABLE=1 tar -C "$context" -cf - deploy nas-models |
   engine buildx build --builder default --platform linux/amd64 --provenance=false --load \
     -f deploy/Dockerfile.nas --build-arg "BASE_IMAGE=$base" --build-arg "REVISION=$revision" -t "$image" -
 
 mkdir -- "$output"
-trap 'rm -f -- "$output/voice-bridge-nas.tar.gz.part"' EXIT
 engine image save "$image" | gzip -1 > "$output/voice-bridge-nas.tar.gz.part"
 mv -- "$output/voice-bridge-nas.tar.gz.part" "$output/voice-bridge-nas.tar.gz"
 sed "s/__VERSION__/$version/g" "$script_dir/compose.nas.yaml.tpl" > "$output/docker-compose.yml"

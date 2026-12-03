@@ -85,3 +85,14 @@ sudo bash UPDATE_VOICE.sh --rollback
 1. 记录并核对 `docker inspect --format '{{.Image}}' voice-bridge` 与发布镜像 ID。访问部署输出的 HTTPS 管理页，核对 `docker logs --tail 100 voice-bridge`。
 2. 完成管理口令设置及 Aura Grid Pro 配对。用 OH2P 和 X08A 各验证唤醒、识别、Aura 回复和播放，记录设备及固件或 APK 版本。
 3. 重复运行安装器，核对 TLS 指纹、管理员口令、配对状态和模型仍可用。用隔离设备验证错误摘要、损坏离线包、启动失败自动恢复，以及手动回滚。回滚后再走一轮语音验收。
+
+
+## 构建 NAS 离线包
+
+NAS 版以构建机上已有的完整网关镜像为基础，将已校验的模型和首次启动入口装进同一个镜像。构建阶段需要访问模型源。部署阶段只需要 Docker、镜像文件及生成的 Compose。客户首次启动时填写 NAS 的 IPv4，其他初始化由容器完成。
+
+```bash
+bash deploy/build-nas.sh v0.1.0-beta3-nas1 ./Voice-Bridge-NAS-v0.1.0-beta3-nas1
+```
+
+默认通过 SSH 使用 `root@10.0.0.60`，可用 `VOICE_BUILD_HOST` 更换构建机，或追加 `--local` 使用本机 Docker。基础镜像默认是 `voice-bridge:v0.1.0-beta3`，必须已加载到构建机的默认 Docker builder 所用引擎。构建更新版时用 `VOICE_NAS_BASE_IMAGE` 指定已经验收的新完整网关镜像，再为 NAS 镜像选择新的固定标签。已有公开模型文件时，可设置 `VOICE_NAS_MODEL_DIR` 指向包含两组模型子目录的本地缓存，脚本只复制并校验列出的十个文件。输出目录包含保留版本标签的本地镜像归档、Compose、安装说明和校验文件。模型来源见 [X-ASR 模型](https://huggingface.co/csukuangfj2/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03)与 [KWS 上游发布](https://github.com/coderzc/open-xiaoai-bridge/releases/tag/vad-kws-asr-models)。

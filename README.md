@@ -1,8 +1,14 @@
 # 悟空语音 · Voice Bridge
 
-Voice Bridge 是 Aura Grid Pro 的语音网关，支持 OH2P、小米音箱 Pro 和 X08A 等设备接入。以下步骤在新主机上从 GitHub Container Registry（GHCR）安装网关。
+Voice Bridge 是 Aura Grid Pro 的语音网关，支持 OH2P、小米音箱 Pro 和 X08A 等设备接入。
+
+## NAS 离线安装
+
+已有 Docker 的群晖、飞牛或 Linux `amd64` 主机可以使用 NAS 离线版。导入镜像，上传随包提供的 Compose，将 `VOICE_LAN_IP` 填为 NAS 的局域网地址并启动。镜像在首次启动时使用内置模型、生成运行配置和设备自己的证书。安装及更新步骤见 [NAS 离线安装](deploy/NAS-安装.md)，维护者可以用 [构建命令](docs/BUILD.md#构建-nas-离线包)生成完整包。
 
 ## 1. 准备安装主机
+
+以下为从私有 GitHub Container Registry（GHCR）安装普通网关镜像的流程。
 
 - 使用 **Linux x86_64**，并安装 Docker Engine、Docker Compose v2、Bash 4.4+、Git、OpenSSL、`flock`（util-linux）和 coreutils。命令示例使用 `sudo`，以 root 登录时可省略。
 - 给网关分配固定的局域网 IPv4。确保音箱能访问网关的 **TCP 4399**，管理电脑能访问网关的 **TCP 19443**。网关还需要能访问配置的 Aura Grid Pro HTTPS 地址。
