@@ -1,18 +1,22 @@
 """Container setup and startup for Voice_bridge."""
 import argparse
+import fcntl
 import hashlib
 import ipaddress
 import os
 import secrets
 import sys
+import tempfile
 import time
 import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
 import yaml
 
 STATE = Path("/data/voice-bridge")
+MODEL_DIR = Path(os.environ.get("VOICE_MODEL_DIR") or STATE / "models")
 REPO = Path("/zongzhu-repo")
 SERVER = REPO / "xiaozhi-esp32-server/main/xiaozhi-server"
 CONFIG = STATE / "data/.config.yaml"
@@ -87,7 +91,7 @@ def download_models():
     base_url = os.environ.get("VOICE_MODEL_BASE_URL", "").strip().rstrip("/")
     # 1. X-ASR 模型
     print("\n==> 检查/下载语音识别模型 X-ASR (约 168 MB)...", flush=True)
-    xasr_dir = STATE / "models" / XASR
+    xasr_dir = MODEL_DIR / XASR
     xasr_dir.mkdir(parents=True, exist_ok=True)
     for name, expected in XASR_SHA256.items():
         dest = xasr_dir / name
@@ -110,7 +114,7 @@ def download_models():
 
     # 2. KWS 唤醒词模型
     print("\n==> 检查/下载音箱唤醒词模型 KWS (约 118 MB)...", flush=True)
-    kws_dir = STATE / "models" / KWS
+    kws_dir = MODEL_DIR / KWS
     kws_dir.mkdir(parents=True, exist_ok=True)
     if all((kws_dir / n).is_file() and file_sha256(kws_dir / n) == h for n, h in KWS_SHA256.items()):
         print("  音箱唤醒词模型: 全部校验通过，跳过")
@@ -130,7 +134,7 @@ def download_models():
         if all_ok:
             return
 
-    archive = STATE / "models" / "xiaoai-models.zip"
+    archive = MODEL_DIR / "xiaoai-models.zip"
     print(f"  从兜底源下载唤醒词模型包: {KWS_ZIP}")
     if not download_with_retry(KWS_ZIP, archive, minimum=100_000_000):
         sys.exit("唤醒词模型下载失败，请检查网络或配置 VOICE_MODEL_BASE_URL 后重试。")
@@ -148,7 +152,7 @@ def download_models():
 def check_models():
     for directory, checksums in ((XASR, XASR_SHA256), (KWS, KWS_SHA256)):
         for name, expected in checksums.items():
-            model = STATE / "models" / directory / name
+            model = MODEL_DIR / directory / name
             if not model.is_file() or file_sha256(model) != expected:
                 sys.exit(f"模型缺失或 SHA-256 不符: {model}")
 
@@ -194,6 +198,61 @@ def setup(argv):
     print("悟空语音运行目录已初始化。启动容器后，在服务器生成管理口令设置码。")
 
 
+def ensure_tls(lan_ip):
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    tls = STATE / "tls"
+    cert, key = tls / "server.crt", tls / "server.key"
+    tls.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if cert.exists() != key.exists():
+        sys.exit("TLS 证书或私钥缺失，请恢复持久化目录中的完整证书对。")
+    if not cert.exists():
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, str(lan_ip))])
+        now = datetime.now(timezone.utc)
+        certificate = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(subject)
+            .public_key(private_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(now + timedelta(days=825))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(lan_ip)]), critical=False)
+            .sign(private_key, hashes.SHA256())
+        )
+        with tempfile.TemporaryDirectory(dir=tls) as temporary:
+            pending = Path(temporary)
+            (pending / key.name).write_bytes(private_key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+            ))
+            (pending / cert.name).write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+            (pending / key.name).chmod(0o600)
+            (pending / key.name).replace(key)
+            (pending / cert.name).replace(cert)
+    os.environ["VOICE_GATEWAY_TLS_CERT"] = str(cert)
+    os.environ["VOICE_GATEWAY_TLS_KEY"] = str(key)
+
+
+def bootstrap():
+    try:
+        lan_ip = ipaddress.IPv4Address(os.environ.get("VOICE_LAN_IP", ""))
+    except ValueError:
+        sys.exit("请在 Compose 的 VOICE_LAN_IP 中填入 NAS 的局域网 IPv4。")
+    if lan_ip.is_unspecified or lan_ip.is_loopback or lan_ip.is_multicast:
+        sys.exit("VOICE_LAN_IP 必须是其他局域网设备可以访问的 NAS 地址。")
+
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (STATE / ".bootstrap.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        check_models()
+        setup(["--ip", str(lan_ip), "--skip-models"])
+        ensure_tls(lan_ip)
+
+
 def main():
     command, *args = sys.argv[1:] or ["serve"]
     if command == "setup":
@@ -202,7 +261,9 @@ def main():
         download_models()
     elif command == "check-models" and not args:
         check_models()
-    elif command == "serve" and not args:
+    elif command in ("serve", "nas-serve") and not args:
+        if command == "nas-serve":
+            bootstrap()
         if not CONFIG.is_file():
             sys.exit("请使用新的 /data/voice-bridge 数据挂载并先运行 setup --ip <局域网 IP>。")
         ca_file = os.environ.get("VOICE_AG_CA_FILE", "").strip()
@@ -211,7 +272,7 @@ def main():
         os.chdir(SERVER)
         os.execv(sys.executable, [sys.executable, "app.py"])
     else:
-        sys.exit("用法: voice_bridge.py setup --ip <局域网 IP> | download-models | check-models | serve")
+        sys.exit("用法: voice_bridge.py setup --ip <局域网 IP> | download-models | check-models | serve | nas-serve")
 
 
 if __name__ == "__main__":
