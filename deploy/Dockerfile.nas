@@ -4,10 +4,6 @@ FROM ${BASE_IMAGE} AS gateway
 FROM python:3.10-slim@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d
 ARG MODEL_BASE_URL=https://auragrid.cn/download/voice-models
 ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
-ARG REVISION
-LABEL org.opencontainers.image.revision="${REVISION}" \
-      org.opencontainers.image.source="https://github.com/24kbrother/Voice_bridge"
-
 ENV PYTHONIOENCODING=utf-8 \
     PYTHONUNBUFFERED=1 \
     TZ=Asia/Shanghai \
@@ -33,11 +29,9 @@ RUN --mount=type=bind,source=nas-models,target=/model-input \
     && python3 /opt/voice-bridge-entrypoint.py check-models \
     && for model in "$VOICE_MODEL_DIR"/*; do ln -sfn "$model" "models/${model##*/}"; done
 
-# Used by the board wake-response cache when the connection handlers are imported.
-RUN --mount=type=bind,source=upstream/requirements-macos.lock.txt,target=/tmp/requirements.lock.txt \
-    pip install --no-cache-dir --no-compile --retries 5 -i "$PIP_INDEX_URL" \
-      -c /tmp/requirements.lock.txt portalocker \
-    && pip check
+ARG REVISION
+LABEL org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.source="https://github.com/24kbrother/Voice_bridge"
 
 EXPOSE 4399 8000 8003 8443
 ENTRYPOINT ["python3", "/opt/voice-bridge-entrypoint.py"]

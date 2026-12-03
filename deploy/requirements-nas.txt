@@ -17,6 +17,7 @@ numpy
 onnxruntime
 opuslib-next
 ormsgpack
+portalocker
 psutil
 pydub
 PyJWT
